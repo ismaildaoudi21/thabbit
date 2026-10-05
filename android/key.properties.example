@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties. Never commit the real file.
+# Use an absolute path with forward slashes on Windows.
+storeFile=C:/Users/YOUR_USER/secure/thabbit-upload-key.jks
+storePassword=YOUR_PRIVATE_STORE_PASSWORD
+keyAlias=upload
+keyPassword=YOUR_PRIVATE_KEY_PASSWORD

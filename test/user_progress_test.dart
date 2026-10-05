@@ -1,0 +1,266 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quran_warsh_hifdh/core/progress/user_progress.dart';
+
+void main() {
+  RevisionSessionRecord session({
+    required String id,
+    required DateTime day,
+    int accepted = 20,
+    int target = 25,
+    int mistakes = 2,
+    int hints = 1,
+    bool completed = true,
+    int? thumunId,
+  }) =>
+      RevisionSessionRecord(
+        id: id,
+        startedAt: day,
+        durationSeconds: 180,
+        surahNumber: 2,
+        surahName: 'البقرة',
+        pageNumber: 3,
+        kind: RevisionSessionKind.memorization,
+        difficulty: MemorizationDifficulty.medium,
+        thumunId: thumunId,
+        targetWords: target,
+        acceptedWords: accepted,
+        mistakeCount: mistakes,
+        hintsUsed: hints,
+        completed: completed,
+      );
+
+  test('progress and revision plan survive JSON persistence', () {
+    final plan = RevisionPlan(
+      startHizb: 3,
+      endHizb: 8,
+      difficulty: MemorizationDifficulty.difficult,
+      dailySessions: 2,
+      createdAt: DateTime(2026, 8, 28),
+    );
+    final progress = UserProgressSnapshot(
+      [session(id: 'one', day: DateTime(2026, 8, 28))],
+      activePlan: plan,
+      revisedWordIds: const {'1:1:1', '1:1:2'},
+    ).recordMistake(
+      wordId: '1:1:3',
+      surahNumber: 1,
+      ayahNumber: 1,
+      wordPosition: 2,
+      pageNumber: 1,
+      wordDisplay: 'رَبِّ',
+      occurredAt: DateTime(2026, 8, 28, 12),
+    );
+
+    final restored = UserProgressSnapshot.decode(progress.encode());
+    expect(restored.sessions, hasLength(1));
+    expect(restored.sessions.single.score, 82);
+    expect(restored.activePlan?.startHizb, 3);
+    expect(restored.activePlan?.endHizb, 8);
+    expect(restored.activePlan?.dailySessions, 2);
+    expect(restored.revisedWordIds, {'1:1:1', '1:1:2'});
+    expect(restored.mistakes.single.wordId, '1:1:3');
+    expect(restored.mistakes.single.wordDisplay, 'رَبِّ');
+    expect(restored.totalMistakeOccurrences, 1);
+  });
+
+  test('mistakes can be reset without changing revision progress or sessions',
+      () {
+    final original = UserProgressSnapshot(
+      [session(id: 'one', day: DateTime(2026, 8, 28))],
+      revisedWordIds: const {'1:1:1'},
+    ).recordMistake(
+      wordId: '1:1:2',
+      surahNumber: 1,
+      ayahNumber: 1,
+      wordPosition: 1,
+      pageNumber: 1,
+      wordDisplay: 'الله',
+    );
+
+    final cleared = original.clearMistakes();
+    expect(cleared.mistakes, isEmpty);
+    expect(cleared.sessions, same(original.sessions));
+    expect(cleared.revisedWordIds, {'1:1:1'});
+  });
+
+  test('tests for an unchanged plan only move forward through its thumuns', () {
+    final plan = RevisionPlan(
+      startHizb: 2,
+      endHizb: 3,
+      difficulty: MemorizationDifficulty.medium,
+      dailySessions: 1,
+      createdAt: DateTime(2026, 8, 28, 9),
+    );
+    expect(nextRevisionThumunId(plan: plan, sessions: const []), 9);
+
+    final attempts = [
+      session(
+        id: 'first',
+        day: DateTime(2026, 8, 28, 10),
+        thumunId: 9,
+      ),
+      session(
+        id: 'second',
+        day: DateTime(2026, 8, 28, 11),
+        thumunId: 10,
+      ),
+      session(
+        id: 'older-plan',
+        day: DateTime(2026, 8, 27),
+        thumunId: 24,
+      ),
+    ];
+    expect(nextRevisionThumunId(plan: plan, sessions: attempts), 11);
+  });
+
+  test('test sequence stops at the plan end instead of wrapping backwards', () {
+    final plan = RevisionPlan(
+      startHizb: 2,
+      endHizb: 2,
+      difficulty: MemorizationDifficulty.easy,
+      dailySessions: 1,
+      createdAt: DateTime(2026, 8, 28, 9),
+    );
+    final attempts = [
+      session(
+        id: 'last',
+        day: DateTime(2026, 8, 28, 10),
+        thumunId: 16,
+      ),
+    ];
+    expect(nextRevisionThumunId(plan: plan, sessions: attempts), 16);
+  });
+
+  test('confirmed mistakes are counted per Quran word and sorted by recency',
+      () {
+    var progress = UserProgressSnapshot.empty.recordMistake(
+      wordId: '1:1:3',
+      surahNumber: 1,
+      ayahNumber: 1,
+      wordPosition: 2,
+      pageNumber: 1,
+      wordDisplay: 'رَبِّ',
+      occurredAt: DateTime(2026, 8, 28, 10),
+    );
+    progress = progress.recordMistake(
+      wordId: '1:1:4',
+      surahNumber: 1,
+      ayahNumber: 1,
+      wordPosition: 3,
+      pageNumber: 1,
+      wordDisplay: 'الْعَٰلَمِينَ',
+      occurredAt: DateTime(2026, 8, 28, 11),
+    );
+    progress = progress.recordMistake(
+      wordId: '1:1:3',
+      surahNumber: 1,
+      ayahNumber: 1,
+      wordPosition: 2,
+      pageNumber: 1,
+      wordDisplay: 'رَبِّ',
+      occurredAt: DateTime(2026, 8, 28, 12),
+    );
+
+    expect(progress.mistakes, hasLength(2));
+    expect(progress.mistakes.first.wordId, '1:1:3');
+    expect(progress.mistakes.first.count, 2);
+    expect(progress.totalMistakeOccurrences, 3);
+  });
+
+  test('unique revised words produce stable surah progress and can reset', () {
+    final progress = UserProgressSnapshot.empty.markRevisedWords(
+        const ['1:1:1', '1:1:2']).markRevisedWords(const ['1:1:2', '2:1:1']);
+
+    expect(progress.revisedWordIds, {'1:1:1', '1:1:2', '2:1:1'});
+    final resetFatihah = progress.resetRevisedWords(
+      const ['1:1:1', '1:1:2', '1:1:3'],
+    );
+    expect(resetFatihah.revisedWordIds, {'2:1:1'});
+  });
+
+  test('version 1 session history migrates with empty word progress', () {
+    const legacy = '{"version":1,"activePlan":null,"sessions":[]}';
+    final restored = UserProgressSnapshot.decode(legacy);
+    expect(restored.sessions, isEmpty);
+    expect(restored.revisedWordIds, isEmpty);
+    expect(restored.mistakes, isEmpty);
+  });
+
+  test('version 2 word progress migrates with an empty mistake log', () {
+    const previous =
+        '{"version":2,"activePlan":null,"revisedWordIds":["1:1:1"],"sessions":[]}';
+    final restored = UserProgressSnapshot.decode(previous);
+    expect(restored.revisedWordIds, {'1:1:1'});
+    expect(restored.mistakes, isEmpty);
+  });
+
+  test('page auto-advance requires a newly completed regular revision', () {
+    expect(
+      shouldAdvanceCompletedRevisionPage(
+        previouslyAccepted: const {0, 1},
+        currentlyAccepted: const {0, 1, 2},
+        pageWordCount: 3,
+        challengeActive: false,
+        transitionPending: false,
+      ),
+      isTrue,
+    );
+    expect(
+      shouldAdvanceCompletedRevisionPage(
+        previouslyAccepted: const {0, 1, 2},
+        currentlyAccepted: const {0, 1, 2},
+        pageWordCount: 3,
+        challengeActive: false,
+        transitionPending: false,
+      ),
+      isFalse,
+      reason: 'Opening an already completed page must not skip it.',
+    );
+    expect(
+      shouldAdvanceCompletedRevisionPage(
+        previouslyAccepted: const {0, 1},
+        currentlyAccepted: const {0, 1, 2},
+        pageWordCount: 3,
+        challengeActive: true,
+        transitionPending: false,
+      ),
+      isFalse,
+      reason: 'Memorization challenges manage their own page boundaries.',
+    );
+  });
+
+  test('streak and seven-day activity use local revision days', () {
+    final now = DateTime(2026, 8, 28, 12);
+    final progress = UserProgressSnapshot([
+      session(id: 'today', day: DateTime(2026, 8, 28), accepted: 10),
+      session(id: 'yesterday', day: DateTime(2026, 8, 27), accepted: 8),
+      session(id: 'before', day: DateTime(2026, 8, 26), accepted: 6),
+      session(id: 'old', day: DateTime(2026, 8, 22), accepted: 50),
+    ]);
+
+    expect(progress.streak(now: now), 3);
+    expect(progress.lastSevenDays(now: now), [50, 0, 0, 0, 6, 8, 10]);
+    expect(progress.completedToday(now: now), 1);
+  });
+
+  test('history is capped and a saved plan is retained', () {
+    var progress = UserProgressSnapshot.empty.withPlan(
+      RevisionPlan(
+        startHizb: 1,
+        endHizb: 60,
+        difficulty: MemorizationDifficulty.easy,
+        dailySessions: 1,
+        createdAt: DateTime(2026, 8, 1),
+      ),
+    );
+    for (var index = 0; index < 110; index++) {
+      progress = progress.add(
+        session(id: '$index', day: DateTime(2026, 8, 28)),
+      );
+    }
+
+    expect(progress.sessions, hasLength(100));
+    expect(progress.sessions.first.id, '109');
+    expect(progress.activePlan?.endHizb, 60);
+  });
+}

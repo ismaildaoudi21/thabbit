@@ -1,0 +1,73 @@
+{
+  "browser": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "documents": [
+    {
+      "source": "COMPLETE_MODEL_AND_ALGORITHM_COURSE.md",
+      "pdf": "COMPLETE_MODEL_AND_ALGORITHM_COURSE.pdf",
+      "pages": 35,
+      "diagrams": 1,
+      "bytes": 769736
+    },
+    {
+      "source": "MODEL_AND_APP_GUIDE.md",
+      "pdf": "MODEL_AND_APP_GUIDE.pdf",
+      "pages": 10,
+      "diagrams": 1,
+      "bytes": 268791
+    },
+    {
+      "source": "OPEN_SOURCE_TECHNICAL_REPORT.md",
+      "pdf": "OPEN_SOURCE_TECHNICAL_REPORT.pdf",
+      "pages": 13,
+      "diagrams": 1,
+      "bytes": 361971
+    },
+    {
+      "source": "PROJECT_PROGRESS.md",
+      "pdf": "PROJECT_PROGRESS.pdf",
+      "pages": 22,
+      "diagrams": 0,
+      "bytes": 689416
+    },
+    {
+      "source": "README.md",
+      "pdf": "README.pdf",
+      "pages": 3,
+      "diagrams": 0,
+      "bytes": 98277
+    },
+    {
+      "source": "THIRD_PARTY_NOTICES.md",
+      "pdf": "THIRD_PARTY_NOTICES.pdf",
+      "pages": 3,
+      "diagrams": 0,
+      "bytes": 114250
+    },
+    {
+      "source": "WARSH_PRONUNCIATION_AUDIT.md",
+      "pdf": "WARSH_PRONUNCIATION_AUDIT.pdf",
+      "pages": 4,
+      "diagrams": 0,
+      "bytes": 163300
+    },
+    {
+      "source": "research/MODEL_TRAINING.md",
+      "pdf": "RESEARCH_MODEL_TRAINING.pdf",
+      "pages": 5,
+      "diagrams": 0,
+      "bytes": 136262
+    },
+    {
+      "source": "research/README.md",
+      "pdf": "RESEARCH_README.pdf",
+      "pages": 4,
+      "diagrams": 0,
+      "bytes": 112352
+    }
+  ],
+  "bundle": {
+    "pdf": "QURAN_WARSH_DOCUMENTATION_BUNDLE.pdf",
+    "pages": 99,
+    "bytes": 1630219
+  }
+}

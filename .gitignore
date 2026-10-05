@@ -1,0 +1,59 @@
+# Flutter/Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+.pdf_tools/
+.nav_tools/
+.pytest_cache/
+**/__pycache__/
+*.py[cod]
+
+# Android/iOS generated local state
+android/.gradle/
+android/local.properties
+android/key.properties
+android/**/*.jks
+android/**/*.keystore
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+.env
+.env.*
+ios/Flutter/ephemeral/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Pods/
+ios/.symlinks/
+ios/**/xcuserdata/
+ios/**/*.xcuserstate
+
+# Python research environment and caches
+research/.pytest_cache/
+research/**/__pycache__/
+research/**/*.py[cod]
+research/src/*.egg-info/
+research/.venv/
+research/.hf-cache/
+research/artifacts/
+research/model_data/audio/
+research/model_data/evaluation/
+research/model_data/manifest.jsonl
+research/model_data/warsh_fatiha_audit/
+research/model_data/warsh_full_audit/
+
+# Generated releases, previews, and duplicate static-site export
+release/
+github-pages/
+landing-*.png
+flutter_01.png
+*.zip
+
+# Editor and operating-system state
+.DS_Store
+.idea/
+.vscode/

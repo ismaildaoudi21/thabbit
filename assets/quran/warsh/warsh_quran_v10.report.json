@@ -1,0 +1,11 @@
+{
+  "packId": "warsh-nafi-kfgqpc-v10-full-quran",
+  "sourceSha256": "af16278fdd34c0ef2143dd8463d31c055fd01f1b45cc500a70321bd259269a40",
+  "surahCount": 114,
+  "ayahCount": 6214,
+  "wordCount": 77427,
+  "basmalaWordCount": 4,
+  "validation": "passed",
+  "assetSha256": "6f8883ee675e54a9a111623c3009e8af1d4168b04b4ac06166870be59078ad1d",
+  "assetBytes": 6893946
+}

@@ -1,0 +1,54 @@
+name: quran_warsh_hifdh
+description: Thabbit - offline-first Warsh memorisation and revision companion.
+publish_to: none
+version: 0.1.1+3
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_onnxruntime: ^1.8.3
+  record: ^7.1.1
+  shared_preferences: ^2.5.5
+  wakelock_plus: ^1.7.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.4
+  shared_preferences_platform_interface: ^2.4.2
+
+# Some Android OEM codecs deliver EventChannel byte arrays as List<int>
+# instead of Uint8List. The upstream implementation uses an implicit cast,
+# which terminates microphone streaming with a Dart _TypeError. Keep the
+# compatibility fix local and auditable until it is available upstream.
+dependency_overrides:
+  record_platform_interface:
+    path: third_party/record_platform_interface
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/branding/
+    - assets/quran/warsh/warsh_quran_v10.json
+    - assets/quran/warsh/warsh_navigation_v1.json
+    - assets/models/warsh_ctc_mobile/
+  fonts:
+    - family: KFGQPCWarsh
+      fonts:
+        - asset: assets/fonts/warsh.10.ttf
+
+flutter_launcher_icons:
+  android: ic_launcher
+  ios: true
+  image_path: assets/branding/thabbit_app_icon.png
+  remove_alpha_ios: true
+  min_sdk_android: 21
+  web:
+    generate: true
+    image_path: assets/branding/thabbit_app_icon.png
+    background_color: "#103F35"
+    theme_color: "#103F35"

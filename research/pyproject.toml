@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quran-warsh-ctc-alignment"
+version = "0.1.0"
+description = "Model-independent offline CTC forced alignment for known Quran passages."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+]
+model = [
+  "jiwer>=4.0,<5",
+  "scipy>=1.16,<2",
+  "soundfile>=0.13,<1",
+  "torch>=2.8,<2.14",
+  "transformers>=5.0,<6",
+]
+export = [
+  "onnx>=1.19,<2",
+  "onnxruntime>=1.23,<2",
+]
+
+[project.scripts]
+ctc-align = "ctc_alignment.cli:entrypoint"
+warsh-ctc-prepare = "ctc_model.prepare:entrypoint"
+warsh-ctc-fetch-fatiha = "ctc_model.fetch_warsh:entrypoint"
+warsh-ctc-build-full-corpus = "ctc_model.full_corpus:entrypoint"
+warsh-ctc-audit-audio = "ctc_model.audit_audio:entrypoint"
+warsh-ctc-preprocess-audio = "ctc_model.preprocess_audio:entrypoint"
+warsh-ctc-experimental-split = "ctc_model.experimental_split:entrypoint"
+warsh-ctc-audit-base = "ctc_model.audit_base_model:entrypoint"
+warsh-ctc-train = "ctc_model.train:entrypoint"
+warsh-ctc-init-student = "ctc_model.init_student:entrypoint"
+warsh-ctc-infer = "ctc_model.infer:entrypoint"
+warsh-ctc-export = "ctc_model.export_onnx:entrypoint"
+warsh-ctc-evaluate-onnx = "ctc_model.evaluate_onnx:entrypoint"
+warsh-ctc-evaluate-streaming-onnx = "ctc_model.evaluate_streaming_onnx:entrypoint"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
