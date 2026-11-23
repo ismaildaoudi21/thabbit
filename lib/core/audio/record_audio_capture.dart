@@ -63,6 +63,17 @@ class RecordAudioCapture implements AudioCapture {
             manageBluetooth: false,
             audioSource: _androidAudioSource,
           ),
+          iosConfig: const IosRecordConfig(
+            // Same policy on iPhone: no Bluetooth hands-free input, so the
+            // built-in microphone is used while A2DP headphones keep playing.
+            categoryOptions: [
+              IosAudioCategoryOption.defaultToSpeaker,
+              IosAudioCategoryOption.allowBluetoothA2DP,
+            ],
+            // iOS mutes haptics while recording by default, which would
+            // silence the mistake vibration during recitation.
+            allowHapticsAndSystemSoundsDuringRecording: true,
+          ),
         ),
       );
     } catch (error, stackTrace) {
