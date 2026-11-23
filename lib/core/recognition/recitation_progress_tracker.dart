@@ -8,6 +8,7 @@ class RecitationTrackingUpdate {
     required Set<int> errorWordIndices,
     required this.activeWordIndex,
     required this.relocated,
+    this.reachedPageEnd = false,
   })  : acceptedWordIndices = Set.unmodifiable(acceptedWordIndices),
         errorWordIndices = Set.unmodifiable(errorWordIndices);
 
@@ -15,6 +16,9 @@ class RecitationTrackingUpdate {
   final Set<int> errorWordIndices;
   final int? activeWordIndex;
   final bool relocated;
+
+  /// The ending was heard in this update, independently of saved coverage.
+  final bool reachedPageEnd;
 
   int get acceptedWordCount => acceptedWordIndices.length;
   bool get hasPossibleMistake => errorWordIndices.isNotEmpty;
@@ -26,7 +30,8 @@ class RecitationTrackingUpdate {
 /// lets a reciter begin anywhere, return to a previous ayah, and fill gaps
 /// without losing already accepted evidence. Once a credible mismatch is
 /// observed, however, new words after that position remain blocked until the
-/// reciter corrects it.
+/// reciter corrects it. Regular revision can explicitly allow recognition of
+/// the ending for page navigation; any skipped gap remains unaccepted.
 class RecitationProgressTracker {
   RecitationProgressTracker(
     Iterable<String> referenceWords, {
@@ -36,11 +41,19 @@ class RecitationProgressTracker {
     this.minimumWordSimilarity = 0.72,
     this.maximumEvidenceWords = 10,
     this.errorConfirmations = 5,
+    int? startWordIndex,
   })  : _reference =
             referenceWords.map(normalizeArabic).toList(growable: false),
         _boundaryRules =
             List.unmodifiable(boundaryRules ?? const <TajwidBoundaryRule?>[]),
         _accepted = initiallyAcceptedWordIndices.toSet() {
+    if (startWordIndex != null) {
+      if (startWordIndex < 0 || startWordIndex >= _reference.length) {
+        throw RangeError.index(startWordIndex, _reference, 'startWordIndex');
+      }
+      _startWordIndex = startWordIndex;
+      _activeWordIndex = startWordIndex;
+    }
     if (_boundaryRules.isNotEmpty &&
         _boundaryRules.length != math.max(0, _reference.length - 1)) {
       throw ArgumentError.value(
@@ -52,7 +65,7 @@ class RecitationProgressTracker {
     _accepted.removeWhere(
       (index) => index < 0 || index >= _reference.length,
     );
-    if (_accepted.isNotEmpty) {
+    if (_accepted.isNotEmpty && startWordIndex == null) {
       _activeWordIndex = Iterable<int>.generate(_reference.length).firstWhere(
         (index) => !_accepted.contains(index),
         orElse: () => -1,
@@ -73,6 +86,8 @@ class RecitationProgressTracker {
   final Map<int, int> _errorEvidence = <int, int>{};
   int? _activeWordIndex;
   int? _blockingWordIndex;
+  int? _startWordIndex;
+  bool _reachedPageEnd = false;
 
   Set<int> get acceptedWordIndices => Set.unmodifiable(_accepted);
   Set<int> get errorWordIndices => Set.unmodifiable(_errors);
@@ -87,12 +102,60 @@ class RecitationProgressTracker {
     return completedWords;
   }
 
-  RecitationTrackingUpdate track(String transcript) {
+  RecitationTrackingUpdate track(String transcript,
+      {bool allowPageEndRelocation = false}) {
+    _reachedPageEnd = false;
     final recognized = _recognizedWords(transcript);
+    final update = _trackRecognized(recognized);
+    // Regular revision can leave a page at its ending, even if an earlier
+    // word was skipped or missed by ASR. Keep ordinary cursor/mistake tracking
+    // first so this fallback does not discard evidence from a fluent run.
+    if (allowPageEndRelocation &&
+        !_reachedPageEnd &&
+        _acceptPageEnding(recognized)) {
+      return _snapshot(true);
+    }
+    return update;
+  }
+
+  bool _acceptPageEnding(List<String> recognized) {
+    const minimumContext = 3;
+    if (_reference.length < minimumContext) return false;
+    final maximumLength = math.min(
+        maximumEvidenceWords, math.min(_reference.length, recognized.length));
+    for (var length = maximumLength; length >= minimumContext; length--) {
+      final start = _reference.length - length;
+      bool matches(List<String> words, int offset) {
+        for (var i = 0; i < length; i++) {
+          if (words[offset + i] != _reference[start + i]) return false;
+        }
+        return true;
+      }
+
+      // A phrase also found earlier on this page cannot locate its ending.
+      if (Iterable<int>.generate(start)
+          .any((offset) => matches(_reference, offset))) {
+        continue;
+      }
+      for (var offset = 0; offset + length <= recognized.length; offset++) {
+        if (!matches(recognized, offset)) continue;
+        for (var index = math.max(start, _startWordIndex ?? 0);
+            index < _reference.length;
+            index++) {
+          _acceptIndex(index);
+        }
+        _activeWordIndex = _reference.length - 1;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  RecitationTrackingUpdate _trackRecognized(List<String> recognized) {
     if (_reference.isEmpty || recognized.isEmpty) return _snapshot(false);
 
     final warshMalik = _reference.indexOf('ملك');
-    if (warshMalik >= 0 && recognized.contains('مالك')) {
+    if (warshMalik >= (_startWordIndex ?? 0) && recognized.contains('مالك')) {
       _observePotentialErrors({warshMalik});
       _activeWordIndex = warshMalik;
       return _snapshot(false);
@@ -112,12 +175,21 @@ class RecitationProgressTracker {
     }
 
     final candidates = <_TrackingCandidate>[];
+    final similarityCache = <(String, String), double>{};
     for (var referenceStart = 0;
         referenceStart < _reference.length;
         referenceStart++) {
+      if (_startWordIndex != null && referenceStart < _startWordIndex!) {
+        continue;
+      }
       final blocked = _blockingWordIndex;
       if (blocked != null && referenceStart > blocked) continue;
       final active = _activeWordIndex;
+      if (_startWordIndex != null &&
+          active != null &&
+          referenceStart < active - recognized.length - maximumEvidenceWords) {
+        continue;
+      }
       // The first phrase may establish an anchor anywhere on the page. Once
       // anchored, a later phrase may not jump over the active word. Earlier
       // phrases remain eligible so a reciter can highlight a previous ayah.
@@ -160,7 +232,10 @@ class RecitationProgressTracker {
             for (var offset = 0; offset < length; offset++)
               connectedHafsNaqlOffsets.contains(offset)
                   ? 0
-                  : _wordSimilarity(expected[offset], actual[offset]),
+                  : similarityCache.putIfAbsent(
+                      (expected[offset], actual[offset]),
+                      () => _wordSimilarity(expected[offset], actual[offset]),
+                    ),
           ];
           final evidenceThreshold = length == 1
               ? math.max(minimumWordSimilarity, .84)
@@ -348,7 +423,7 @@ class RecitationProgressTracker {
     if (active == null || recognized.length < 2) return false;
 
     for (var recognizedStart = 0;
-        recognizedStart + 1 < recognized.length;
+        recognizedStart < recognized.length;
         recognizedStart++) {
       var referenceIndex = active;
       var recognizedIndex = recognizedStart;
@@ -364,7 +439,16 @@ class RecitationProgressTracker {
         referenceIndex++;
         recognizedIndex++;
       }
-      if (matched.length < 2) continue;
+      // A rolling window often ends with just the NEW active word. Accept it
+      // when the preceding two reference words provide exact local context.
+      // This avoids waiting for the next word, without accepting an isolated
+      // repeated token from a different ayah.
+      final hasPriorContext = matched.length == 1 &&
+          active >= 2 &&
+          recognizedStart >= 2 &&
+          recognized[recognizedStart - 2] == _reference[active - 2] &&
+          recognized[recognizedStart - 1] == _reference[active - 1];
+      if (matched.length < 2 && !hasPriorContext) continue;
 
       for (final index in matched) {
         _acceptIndex(index);
@@ -579,6 +663,13 @@ class RecitationProgressTracker {
               referenceStart + referenceLength,
             );
             final expectedJoined = expected.join();
+            // Phrase-level spelling repair must not turn a distinct word
+            // such as حليم into حكيم, including a joined CTC token.
+            if (expected.any(
+              (word) => _isRejectedLexicalSubstitution(word, actualJoined),
+            )) {
+              continue;
+            }
             final isMuqatta = _isMuqattaRecognition(
               expected,
               actual,
@@ -727,6 +818,7 @@ class RecitationProgressTracker {
 
   void _acceptIndex(int index) {
     _accepted.add(index);
+    if (index == _reference.length - 1) _reachedPageEnd = true;
     _errors.remove(index);
     _errorEvidence.remove(index);
     if (_blockingWordIndex == index) _blockingWordIndex = null;
@@ -765,6 +857,7 @@ class RecitationProgressTracker {
       errorWordIndices: _errors,
       activeWordIndex: _activeWordIndex,
       relocated: relocated,
+      reachedPageEnd: _reachedPageEnd,
     );
   }
 
@@ -772,8 +865,9 @@ class RecitationProgressTracker {
     _accepted.clear();
     _errors.clear();
     _errorEvidence.clear();
-    _activeWordIndex = null;
+    _activeWordIndex = _startWordIndex;
     _blockingWordIndex = null;
+    _reachedPageEnd = false;
   }
 }
 
@@ -854,10 +948,28 @@ bool _hasDirectWordEvidence(
   return _wordSimilarity(expected, actual) >= threshold;
 }
 
-double _wordSimilarity(String expected, String actual) =>
-    _isKnownAsrEquivalent(expected, actual)
-        ? 1
-        : _stringSimilarity(expected, actual);
+double _wordSimilarity(String expected, String actual) {
+  if (_isRejectedLexicalSubstitution(expected, actual)) return 0;
+  return _isKnownAsrEquivalent(expected, actual)
+      ? 1
+      : _stringSimilarity(expected, actual);
+}
+
+bool _isRejectedLexicalSubstitution(String expected, String actual) {
+  // These distinct words share 75% of their letters, above the ordinary
+  // tolerance for acoustic spelling errors. Protect both directions and
+  // their article/tanwin forms without changing global matching thresholds.
+  // `actual` can be a complete joined phrase during boundary repair.
+  const hakimForms = {'حكيم', 'حكيما', 'الحكيم'};
+  const halimForms = {'حليم', 'حليما', 'الحليم'};
+  if (hakimForms.contains(expected)) {
+    return actual.contains('حليم') && !actual.contains('حكيم');
+  }
+  if (halimForms.contains(expected)) {
+    return actual.contains('حكيم') && !actual.contains('حليم');
+  }
+  return false;
+}
 
 bool _isRejectedHafsNaqlSurface(String expected, String actual) {
   // In these two audited positions (3:48 and 5:112), Warsh transfers the

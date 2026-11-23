@@ -12,11 +12,18 @@ import 'core/audio/record_audio_capture.dart';
 import 'core/progress/user_progress.dart';
 import 'core/quran/warsh_quran.dart';
 import 'core/quran/warsh_navigation.dart';
+import 'core/quran/ayah_resources.dart';
 import 'core/recognition/onnx_recitation_recognizer.dart';
 import 'core/recognition/recitation_progress_tracker.dart';
 import 'core/recognition/recitation_recognizer.dart';
+import 'core/recognition/recognition_diagnostics.dart';
 import 'core/recognition/rolling_audio_buffer.dart';
 import 'core/recognition/tajwid_context.dart';
+import 'features/onboarding/app_walkthrough.dart';
+import 'features/reader/quran_search_screen.dart';
+import 'features/reader/ayah_details_screen.dart';
+
+part 'features/reader/reader_tools.dart';
 
 const _brandName = 'ثَبِّتْ';
 const _brandLogoAsset = 'assets/branding/thabbit_app_icon.png';
@@ -26,7 +33,10 @@ const _darkModePreferenceKey = 'appearance.dark_mode.v1';
 const _mistakeVibrationChannel = MethodChannel('thabbit/device_feedback');
 const _externalLinksChannel = MethodChannel('thabbit/external_links');
 
-void main() => runApp(const HifdhApp());
+void main() {
+  registerAyahResourceLicenses();
+  runApp(const HifdhApp());
+}
 
 class HifdhApp extends StatefulWidget {
   const HifdhApp({super.key, this.audioCapture, this.recognizer});
@@ -73,7 +83,7 @@ class _HifdhAppState extends State<HifdhApp> {
     const cream = Color(0xFFF8F4EB);
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'ثَبِّتْ • ورش عن نافع',
+      title: 'ثبت • ورش عن نافع',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: ink,
@@ -154,7 +164,7 @@ class _PrivacyPolicyScreen extends StatelessWidget {
               const Center(child: _ThabbitBrandTitle()),
               const SizedBox(height: 8),
               Text(
-                'آخر تحديث: 1 شتنبر 2026',
+                'آخر تحديث: 8 نونبر 2026',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -176,9 +186,24 @@ class _PrivacyPolicyScreen extends StatelessWidget {
                 icon: Icons.phone_android_rounded,
                 body: 'يحفظ التطبيق على جهازك فقط: موضع الصفحة، تقدم '
                     'المراجعة والاختبارات، الأخطاء والتلميحات، مدة '
-                    'الجلسات، وإعدادات القراءة. لا يوجد حساب مستخدم، '
+                    'الجلسات، وإعدادات القراءة والقارئ المفضل، ومعلومات تقنية '
+                    'عن مرحلة التسميع عند حدوث عطل دون الصوت أو نص التلاوة. '
+                    'يمكنك عرض معلومات التشخيص ونسخها من الإعدادات؛ لا تُرسل تلقائيًا. '
+                    'تُحفظ تسجيلات القراء التي تطلب تحميلها في مساحة التطبيق الخاصة. لا يوجد حساب مستخدم، '
                     'ولا إعلانات، ولا تتبع تحليلي، ولا مشاركة لهذه '
                     'البيانات مع أي طرف آخر.',
+              ),
+              const _PrivacySection(
+                title: 'الاستماع والمصادر الخارجية الاختيارية',
+                icon: Icons.headphones_rounded,
+                body: 'التفسير الميسر والبحث بالكتابة يعملان دون إنترنت. '
+                    'يتصل التطبيق بـ EveryAyah فقط عندما تطلب تحميل سورة كاملة '
+                    'بصوت القارئ الذي تختاره. يتلقى المصدر عنوان اتصالك وطلب '
+                    'السورة والقارئ ويطبق سياسته. يمكن إلغاء التحميل وإعادته لاحقًا. '
+                    'الاستماع، واختيار مقطع من آية إلى آية، وتكراره تعمل محليًا '
+                    'بعد تحميل السورة. لا يوجد بث مباشر، ولا يبدأ اتصال عند فتح '
+                    'التطبيق أو التفسير أو البحث أو تشغيل تسجيل محفوظ. '
+                    'لا يُرسل صوت الميكروفون أو تقدمك أو أخطاؤك.',
               ),
               const _PrivacySection(
                 title: 'الاهتزاز',
@@ -191,7 +216,8 @@ class _PrivacyPolicyScreen extends StatelessWidget {
                 icon: Icons.delete_outline_rounded,
                 body: 'تبقى بيانات التقدم على الجهاز حتى تعيد ضبطها. '
                     'يمكنك حذف تقدم الصفحة أو السورة وسجل الأخطاء '
-                    'من داخل التطبيق. لحذف كل البيانات، امسح بيانات '
+                    'من داخل التطبيق. يمكنك حذف تسجيل السورة المحمّل من تبويب الاستماع '
+                    'عند اختيار القارئ نفسه. لحذف كل البيانات، امسح بيانات '
                     'التطبيق من إعدادات Android أو أزل التطبيق. نسخ '
                     'احتياطي سحابي لهذه البيانات معطّل.',
               ),
@@ -367,6 +393,17 @@ class _CreditsScreen extends StatelessWidget {
                 icon: const Icon(Icons.description_outlined),
                 label: const Text('تراخيص البرمجيات مفتوحة المصدر'),
               ),
+              const _PrivacySection(
+                title: 'التفسير الميسر والاستماع الاختياري',
+                icon: Icons.headphones_outlined,
+                body: 'التفسير الميسر من مجمع الملك فهد، عبر Tanzil.net، '
+                    'ومحافظ على نص المصدر. شروط Tanzil للتفاسير والترجمات '
+                    'تسمح بالاستخدام غير التجاري وتتطلب إذن الناشر لغير ذلك. '
+                    'تسجيلات السور الاختيارية من EveryAyah.com. '
+                    'خريطة اختلاف عدّ الآيات مشتقة من Quranpedia بترخيص MIT. '
+                    'قد يشمل التفسير أو التسجيل مقطعًا أوسع عند اختلاف حدود الآيات؛ '
+                    'يُوضح ذلك قبل التشغيل. لا يغني الربط الآلي عن مراجعة متخصص.',
+              ),
               const SizedBox(height: 10),
               FilledButton.icon(
                 key: const Key('open-credits-website'),
@@ -533,9 +570,11 @@ class _MushafSectionLayout {
 }
 
 class _MushafNavigationTarget {
-  const _MushafNavigationTarget(this.pageLabel);
+  const _MushafNavigationTarget(this.pageLabel, {this.surah, this.ayah});
 
   final String pageLabel;
+  final int? surah;
+  final int? ayah;
 }
 
 class _MemorizationChallenge {
@@ -590,9 +629,9 @@ class RecitationScreen extends StatefulWidget {
 
 class _RecitationScreenState extends State<RecitationScreen>
     with WidgetsBindingObserver {
-  static const _recognitionIntervalFrames = 25;
+  void _updateReader(VoidCallback update) => setState(update);
+  static const _recognitionIntervalFrames = 10;
   static const _savedPageKey = 'reader.last_page_index';
-  static const _firstUseHelpKey = 'onboarding.recitation_help.v1';
   static const _mistakeVibrationKey = 'reader.mistake_vibration.v1';
   WarshQuranPack? _quran;
   WarshNavigationPack? _navigation;
@@ -616,7 +655,7 @@ class _RecitationScreenState extends State<RecitationScreen>
   bool _busy = false;
   bool _recognizerReady = false;
   bool _inferenceBusy = false;
-  double _microphoneLevel = 0;
+  final ValueNotifier<double> _microphoneLevel = ValueNotifier(0);
   int _capturedFrames = 0;
   int _levelUpdateCounter = 0;
   String? _captureError;
@@ -638,6 +677,13 @@ class _RecitationScreenState extends State<RecitationScreen>
   bool _revisionPageCompleting = false;
   bool _firstUseHelpScheduled = false;
   bool _vibrateOnMistake = true;
+  bool _recoveringAudio = false;
+  int _streamRecoveries = 0;
+  int _lastInferenceFrame = 0;
+  int _lastProgressFrame = 0;
+  bool _comfortableReading = false;
+  double _readerScale = 1;
+  final Map<String, List<_MushafSectionLayout>> _layoutCache = {};
 
   @override
   void initState() {
@@ -648,13 +694,11 @@ class _RecitationScreenState extends State<RecitationScreen>
     _recognizer = widget.recognizer ?? OnnxRecitationRecognizer();
     _audioSubscription = _audioCapture.frames.listen(
       _onAudioFrame,
-      onError: (Object error, [StackTrace? stackTrace]) => _onAudioError(
-        error,
-        stage: 'audio-stream',
-        stackTrace: stackTrace,
-      ),
+      onError: (Object error, [StackTrace? stackTrace]) =>
+          unawaited(_recoverAudioStream(error, stackTrace)),
     );
     _loadQuran();
+    unawaited(_restoreReaderAppearance());
   }
 
   QuranSurah? get _selectedSurah => _quran?.surahs[_selectedSurahIndex];
@@ -770,6 +814,7 @@ class _RecitationScreenState extends State<RecitationScreen>
           words.map((word) => word.recognitionNormalized),
           boundaryRules: tajwidAnalysis.boundaryRules,
           initiallyAcceptedWordIndices: revisedIndices,
+          startWordIndex: _initialCursor(words.length, revisedIndices),
         );
       });
       if (pageIndex != 0) {
@@ -790,45 +835,33 @@ class _RecitationScreenState extends State<RecitationScreen>
     var alreadyShown = false;
     try {
       final preferences = _preferences ??= SharedPreferencesAsync();
-      alreadyShown = await preferences.getBool(_firstUseHelpKey) ?? false;
-      if (!alreadyShown) {
-        await preferences.setBool(_firstUseHelpKey, true);
-      }
+      alreadyShown = await preferences.getBool(walkthroughHiddenKey) ?? false;
     } catch (_) {
       // The guidance can still be shown when preference storage is absent.
     }
     if (!mounted || alreadyShown) return;
 
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          key: const Key('first-use-recitation-help'),
-          icon: const _ThabbitLogo(size: 52),
-          title: const Text('قبل أن تبدأ'),
-          content: const Text(
-            'إذا توقفت المتابعة عند كلمة، يمكنك إعادة الكلمة نفسها أو البدء '
-            'قبلها بقليل. يمكن للتطبيق إظهار كلمة واحدة عند التعرّف عليها '
-            'بوضوح.\n\n'
-            'لا تظهر إشارة الخطأ إلا بعد تكرار عدم التطابق؛ واصل التلاوة '
-            'بهدوء إذا احتاج النموذج لحظة إضافية لفهم السياق.\n\n'
-            'يعمل الميكروفون فقط بعد ضغطك على بدء التسميع. '
-            'يعالج الصوت محليًا ولا يُحفظ أو يُرسل. يُحفظ تقدمك '
-            'وأخطاؤك على هذا الجهاز فقط، وتجد التفاصيل في سياسة '
-            'الخصوصية داخل إعدادات القراءة.',
-          ),
-          actions: [
-            FilledButton(
-              key: const Key('dismiss-first-use-help'),
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('فهمت'),
-            ),
-          ],
-        ),
-      ),
-    );
+    await _showWalkthrough();
+  }
+
+  Future<void> _showWalkthrough() async {
+    if (_state == SessionState.listening) await _pauseCapture();
+    if (!mounted) return;
+    final preferences = _preferences ??= SharedPreferencesAsync();
+    var hidden = false;
+    try {
+      hidden = await preferences.getBool(walkthroughHiddenKey) ?? false;
+    } catch (_) {}
+    if (!mounted) return;
+    final hide = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
+      fullscreenDialog: true,
+      builder: (_) => AppWalkthrough(initiallyHidden: hidden),
+    ));
+    if (hide != null) {
+      try {
+        await preferences.setBool(walkthroughHiddenKey, hide);
+      } catch (_) {}
+    }
   }
 
   Future<int> _readSavedPage() async {
@@ -869,11 +902,10 @@ class _RecitationScreenState extends State<RecitationScreen>
   }
 
   Future<void> _persistProgress() {
-    final snapshot = _userProgress;
     return _progressWrite = _progressWrite.then((_) async {
       try {
         final preferences = _preferences ??= SharedPreferencesAsync();
-        await UserProgressStore(preferences).save(snapshot);
+        await UserProgressStore(preferences).save(_userProgress);
       } catch (_) {
         // Learning sessions remain usable when preference storage is absent.
       }
@@ -962,6 +994,8 @@ class _RecitationScreenState extends State<RecitationScreen>
         _sessionHintsUsed = 0;
       }
       _capturedFrames = 0;
+      _lastInferenceFrame = 0;
+      _lastProgressFrame = 0;
       _levelUpdateCounter = 0;
       _captureError = null;
       _lastTranscript = null;
@@ -970,6 +1004,7 @@ class _RecitationScreenState extends State<RecitationScreen>
         words.map((word) => word.recognitionNormalized),
         boundaryRules: tajwidAnalysis.boundaryRules,
         initiallyAcceptedWordIndices: revisedIndices,
+        startWordIndex: _current,
       );
     });
     _recognitionBuffer.reset();
@@ -1061,6 +1096,8 @@ class _RecitationScreenState extends State<RecitationScreen>
       if (pageIndex >= 0) {
         await _changePage(pageIndex, preferredSurahIndex: selected);
         _jumpPageControllerAfterApplyingPage(pageIndex);
+        final start = _words.indexWhere((word) => word.surah == selected + 1);
+        if (start >= 0 && _challenge == null) await _setRecitationStart(start);
       }
     }
   }
@@ -1250,6 +1287,8 @@ class _RecitationScreenState extends State<RecitationScreen>
                         modalContext,
                         _MushafNavigationTarget(
                           canonicalWarshPageLabel(hizbTarget.page),
+                          surah: hizbTarget.surah,
+                          ayah: hizbTarget.ayah,
                         ),
                       ),
                       icon: const Icon(Icons.menu_book_rounded),
@@ -1267,6 +1306,11 @@ class _RecitationScreenState extends State<RecitationScreen>
     );
     if (target != null && mounted) {
       await _jumpToPageLabel(target.pageLabel);
+      if (mounted && target.surah != null && _challenge == null) {
+        final index = _words.indexWhere(
+            (word) => word.surah == target.surah && word.ayah == target.ayah);
+        if (index >= 0) await _setRecitationStart(index);
+      }
     }
     await Future<void>.delayed(const Duration(milliseconds: 350));
     pageController.dispose();
@@ -1367,6 +1411,7 @@ class _RecitationScreenState extends State<RecitationScreen>
           _words.map((word) => word.recognitionNormalized),
           boundaryRules: tajwidAnalysis.boundaryRules,
           initiallyAcceptedWordIndices: revisedIndices,
+          startWordIndex: _current,
         );
       });
       _recognitionBuffer.reset();
@@ -1511,7 +1556,11 @@ class _RecitationScreenState extends State<RecitationScreen>
       _lastTranscript = null;
       _captureError = null;
     });
-    _progressTracker?.reset();
+    _progressTracker = RecitationProgressTracker(
+      _words.map((word) => word.recognitionNormalized),
+      boundaryRules: TajwidPageAnalysis.analyze(_words).boundaryRules,
+      startWordIndex: firstRange.start,
+    );
     _recognitionBuffer.reset();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1617,6 +1666,12 @@ class _RecitationScreenState extends State<RecitationScreen>
         _recognizerReady = true;
       }
       stage = 'microphone-start';
+      _pageGeneration++;
+      _capturedFrames = 0;
+      _lastInferenceFrame = 0;
+      _lastProgressFrame = 0;
+      _recognitionBuffer.reset();
+      _streamRecoveries = 0;
       await _startMicrophoneWithRecovery();
       if (!mounted) {
         await _audioCapture.stop();
@@ -1662,17 +1717,56 @@ class _RecitationScreenState extends State<RecitationScreen>
     }
   }
 
+  Future<void> _recoverAudioStream(Object error, StackTrace? stackTrace) async {
+    if (!mounted || _state != SessionState.listening) return;
+    if (_recoveringAudio || _streamRecoveries >= 2) {
+      _onAudioError(error, stage: 'audio-stream', stackTrace: stackTrace);
+      unawaited(_audioCapture.stop());
+      return;
+    }
+    _recoveringAudio = true;
+    _streamRecoveries++;
+    final generation = ++_pageGeneration;
+    _recognitionBuffer.reset();
+    try {
+      await _audioCapture.stop();
+      if (!mounted ||
+          _state != SessionState.listening ||
+          generation != _pageGeneration) {
+        return;
+      }
+      await _startMicrophoneWithRecovery();
+      if (!mounted ||
+          _state != SessionState.listening ||
+          generation != _pageGeneration) {
+        await _audioCapture.stop();
+        return;
+      }
+      _capturedFrames = 0;
+      _lastInferenceFrame = 0;
+      _lastProgressFrame = 0;
+    } catch (recoveryError, recoveryStack) {
+      if (mounted && generation == _pageGeneration) {
+        _onAudioError(recoveryError,
+            stage: 'audio-stream-recovery', stackTrace: recoveryStack);
+      }
+    } finally {
+      _recoveringAudio = false;
+    }
+  }
+
   Future<RevisionSessionRecord?> _pauseCapture({
     bool completed = false,
   }) async {
     RevisionSessionRecord? record;
+    _pageGeneration++;
     setState(() => _busy = true);
     try {
       await _audioCapture.stop();
       if (mounted) {
         setState(() {
           _state = SessionState.paused;
-          _microphoneLevel = 0;
+          _microphoneLevel.value = 0;
         });
         _recognitionBuffer.reset();
         unawaited(_setScreenAwake(false));
@@ -1713,8 +1807,10 @@ class _RecitationScreenState extends State<RecitationScreen>
       _errorWordIndices = const {};
       _revealTargetWord = false;
       _revealTargetAyah = false;
-      _microphoneLevel = 0;
+      _microphoneLevel.value = 0;
       _capturedFrames = 0;
+      _lastInferenceFrame = 0;
+      _lastProgressFrame = 0;
       _levelUpdateCounter = 0;
       _captureError = null;
       _lastTranscript = null;
@@ -1724,6 +1820,7 @@ class _RecitationScreenState extends State<RecitationScreen>
         _words.map((word) => word.recognitionNormalized),
         boundaryRules: tajwidAnalysis.boundaryRules,
         initiallyAcceptedWordIndices: revisedIndices,
+        startWordIndex: _current,
       );
     });
     _recognitionBuffer.reset();
@@ -1796,8 +1893,10 @@ class _RecitationScreenState extends State<RecitationScreen>
       _errorWordIndices = const {};
       _revealTargetWord = false;
       _revealTargetAyah = false;
-      _microphoneLevel = 0;
+      _microphoneLevel.value = 0;
       _capturedFrames = 0;
+      _lastInferenceFrame = 0;
+      _lastProgressFrame = 0;
       _levelUpdateCounter = 0;
       _captureError = null;
       _lastTranscript = null;
@@ -1809,6 +1908,7 @@ class _RecitationScreenState extends State<RecitationScreen>
         _words.map((word) => word.recognitionNormalized),
         boundaryRules: tajwidAnalysis.boundaryRules,
         initiallyAcceptedWordIndices: revisedIndices,
+        startWordIndex: _current,
       );
     });
     _recognitionBuffer.reset();
@@ -1841,16 +1941,22 @@ class _RecitationScreenState extends State<RecitationScreen>
     if (_levelUpdateCounter < 3) return;
     _levelUpdateCounter = 0;
     final visualLevel = (frame.normalizedRms * 8).clamp(0.0, 1.0);
-    setState(() => _microphoneLevel = visualLevel);
+    _microphoneLevel.value = visualLevel;
   }
 
   Future<void> _recognizeWindow() async {
     if (_inferenceBusy || _state != SessionState.listening) return;
-    final waveform = _recognitionBuffer.snapshot();
+    // Short windows reduce CPU work during fluent recitation. Keep the full
+    // six-second context available when progress stalls.
+    final waveform = _recognitionBuffer.snapshot(
+      maximumSamples: _capturedFrames - _lastProgressFrame < 75 ? 48000 : 96000,
+    );
     if (waveform == null) return;
     final generation = _pageGeneration;
     final tracker = _progressTracker;
     _inferenceBusy = true;
+    final submittedFrame = _capturedFrames;
+    _lastInferenceFrame = submittedFrame;
     var stage = 'model-run';
     try {
       final result = await _recognizer.transcribe(waveform);
@@ -1861,7 +1967,8 @@ class _RecitationScreenState extends State<RecitationScreen>
         return;
       }
       stage = 'page-tracking';
-      final tracking = tracker?.track(result.transcript);
+      final tracking = tracker?.track(result.transcript,
+          allowPageEndRelocation: _challenge == null);
       var challengeCompleted = false;
       var revisionPageCompleted = false;
       var progressChanged = false;
@@ -1881,6 +1988,9 @@ class _RecitationScreenState extends State<RecitationScreen>
           _revealTargetAyah = false;
         }
         _acceptedWordIndices = tracking?.acceptedWordIndices ?? const {};
+        if (_acceptedWordIndices.length > previousAccepted.length) {
+          _lastProgressFrame = _capturedFrames;
+        }
         _errorWordIndices = tracking?.errorWordIndices ?? const {};
         final challengeRange = _challenge?.rangeForPage(_selectedPageIndex);
         final newlyAcceptedIndices = _acceptedWordIndices
@@ -1932,10 +2042,8 @@ class _RecitationScreenState extends State<RecitationScreen>
         _lastInferenceTime = result.inferenceTime;
         final challenge = _challenge;
         final range = challengeRange;
-        if (shouldAdvanceCompletedRevisionPage(
-          previouslyAccepted: previousAccepted,
-          currentlyAccepted: _acceptedWordIndices,
-          pageWordCount: _words.length,
+        if (shouldAdvanceRevisionPage(
+          reachedPageEnd: tracking?.reachedPageEnd ?? false,
           challengeActive: challenge != null,
           transitionPending: _revisionPageCompleting,
         )) {
@@ -1972,13 +2080,24 @@ class _RecitationScreenState extends State<RecitationScreen>
       } else if (challengeCompleted) {
         unawaited(_completeMemorizationChallenge());
       } else if (revisionPageCompleted) {
-        unawaited(_advanceCompletedRevisionPage());
+        unawaited(_advanceRevisionPage());
       }
     } catch (error, stackTrace) {
-      _onAudioError(error, stage: stage, stackTrace: stackTrace);
-      unawaited(_audioCapture.stop());
+      if (mounted &&
+          generation == _pageGeneration &&
+          _state == SessionState.listening) {
+        _onAudioError(error, stage: stage, stackTrace: stackTrace);
+        unawaited(_audioCapture.stop());
+      }
     } finally {
       _inferenceBusy = false;
+      // Consume the newest audio immediately after a slower inference finishes;
+      // never queue stale windows or wait for another periodic boundary.
+      if (mounted &&
+          _state == SessionState.listening &&
+          _capturedFrames - _lastInferenceFrame >= _recognitionIntervalFrames) {
+        scheduleMicrotask(_recognizeWindow);
+      }
     }
   }
 
@@ -2003,22 +2122,29 @@ class _RecitationScreenState extends State<RecitationScreen>
     try {
       await _mistakeVibrationChannel.invokeMethod<void>('vibrateMistake');
     } on MissingPluginException {
-      await HapticFeedback.vibrate();
+      try {
+        await HapticFeedback.vibrate();
+      } catch (_) {}
     } on PlatformException {
-      await HapticFeedback.vibrate();
+      try {
+        await HapticFeedback.vibrate();
+      } catch (_) {}
     }
   }
 
-  Future<void> _advanceCompletedRevisionPage() async {
+  Future<void> _advanceRevisionPage() async {
     try {
+      final fullyRevised = _acceptedWordIndices.length == _words.length;
       final nextPageIndex = _selectedPageIndex + 1;
       if (nextPageIndex >= _pages.length) {
-        await _pauseCapture(completed: true);
+        await _pauseCapture(completed: fullyRevised);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text(
-                'أحسنت، اكتملت مراجعة آخر صفحة.',
+                fullyRevised
+                    ? 'أحسنت، اكتملت مراجعة آخر صفحة.'
+                    : 'وصلت إلى نهاية المصحف.',
                 textDirection: TextDirection.rtl,
               ),
             ),
@@ -2027,7 +2153,7 @@ class _RecitationScreenState extends State<RecitationScreen>
         return;
       }
 
-      await _recordActiveSession(completed: true);
+      await _recordActiveSession(completed: fullyRevised);
       await _changePage(nextPageIndex);
       if (!mounted) return;
       if (_pageController.hasClients) {
@@ -2056,6 +2182,9 @@ class _RecitationScreenState extends State<RecitationScreen>
     final message = switch (error) {
       MicrophonePermissionDenied() =>
         'يلزم السماح باستخدام الميكروفون من إعدادات الجهاز.',
+      RecognitionUnavailable(code: 'recognition-memory') =>
+        'لا توجد ذاكرة كافية لتشغيل التسميع. أغلق التطبيقات الأخرى ثم حاول مجددًا. '
+            'يمكنك عرض معلومات التشخيص من الإعدادات.',
       RecognitionUnavailable() =>
         'تعذّر تشغيل نموذج التعرّف المحلي. حاول مرة أخرى.\n'
             'رمز التشخيص: ${_errorDiagnostic(error, stage)}',
@@ -2064,8 +2193,9 @@ class _RecitationScreenState extends State<RecitationScreen>
     };
     setState(() {
       _state = SessionState.ready;
-      _microphoneLevel = 0;
+      _microphoneLevel.value = 0;
       _captureError = message;
+      if (error is RecognitionUnavailable) _recognizerReady = false;
     });
     _recognitionBuffer.reset();
     unawaited(_recordActiveSession(completed: false));
@@ -2093,7 +2223,7 @@ class _RecitationScreenState extends State<RecitationScreen>
         state != AppLifecycleState.resumed) {
       setState(() {
         _state = SessionState.paused;
-        _microphoneLevel = 0;
+        _microphoneLevel.value = 0;
       });
       unawaited(_audioCapture.stop());
       _recognitionBuffer.reset();
@@ -2118,7 +2248,56 @@ class _RecitationScreenState extends State<RecitationScreen>
     unawaited(_audioCapture.dispose());
     unawaited(_recognizer.dispose());
     unawaited(_setScreenAwake(false));
+    _microphoneLevel.dispose();
     super.dispose();
+  }
+
+  Future<void> _showRecognitionDiagnostics() async {
+    final report = await RecognitionDiagnostics.read();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('recognition-diagnostics-dialog'),
+        scrollable: true,
+        title: const Text('معلومات التشخيص'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'معلومات تقنية عن الجهاز والتسميع، دون تسجيل صوتي أو نص التلاوة. '
+              'لا تُرسل تلقائيًا. يمكنك نسخها وإرسالها للدعم إذا رغبت.',
+              textDirection: TextDirection.rtl,
+            ),
+            const SizedBox(height: 12),
+            SelectableText(
+              report,
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('إغلاق'),
+          ),
+          TextButton.icon(
+            key: const Key('copy-recognition-diagnostics'),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: report));
+              if (!mounted || !dialogContext.mounted) return;
+              Navigator.pop(dialogContext);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('نُسخت معلومات التشخيص')),
+              );
+            },
+            icon: const Icon(Icons.copy_rounded),
+            label: const Text('نسخ'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _showReaderSettings() async {
@@ -2147,6 +2326,56 @@ class _RecitationScreenState extends State<RecitationScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
+                  ListTile(
+                    key: const Key('walkthrough-setting'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.help_outline_rounded),
+                    title: const Text('دليل استخدام التطبيق'),
+                    subtitle: const Text('شرح جميع الميزات وطريقة التسميع'),
+                    onTap: () {
+                      Navigator.pop(modalContext);
+                      unawaited(_showWalkthrough());
+                    },
+                  ),
+                  ListTile(
+                    key: const Key('recitation-start-setting'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.my_location_rounded),
+                    title: const Text('اختيار موضع بدء التسميع'),
+                    subtitle: const Text('من بداية الصفحة أو من آية تختارها'),
+                    onTap: () {
+                      Navigator.pop(modalContext);
+                      unawaited(_showRecitationStart());
+                    },
+                  ),
+                  SwitchListTile(
+                    key: const Key('comfortable-reading-toggle'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('قراءة مريحة مع التمرير'),
+                    subtitle: const Text('نفس نص ورش والخط المغاربي بحجم أكبر'),
+                    value: _comfortableReading,
+                    onChanged: (value) {
+                      setState(() => _comfortableReading = value);
+                      setModalState(() {});
+                      unawaited(_saveReaderAppearance());
+                    },
+                  ),
+                  if (_comfortableReading) ...[
+                    const Text('حجم خط القراءة'),
+                    Slider(
+                      key: const Key('reader-font-scale'),
+                      value: _readerScale,
+                      min: .85,
+                      max: 1.6,
+                      divisions: 15,
+                      label: '${(_readerScale * 100).round()}٪',
+                      onChanged: (value) {
+                        setState(() => _readerScale = value);
+                        setModalState(() {});
+                      },
+                      onChangeEnd: (_) => unawaited(_saveReaderAppearance()),
+                    ),
+                  ],
                   SwitchListTile(
                     key: const Key('dark-mode-toggle'),
                     contentPadding: EdgeInsets.zero,
@@ -2174,6 +2403,32 @@ class _RecitationScreenState extends State<RecitationScreen>
                     onChanged: (enabled) {
                       unawaited(_setMistakeVibration(enabled));
                       setModalState(() {});
+                    },
+                  ),
+                  TextButton.icon(
+                    key: const Key('test-mistake-vibration'),
+                    onPressed: _vibrateForMistake,
+                    icon: const Icon(Icons.vibration_rounded),
+                    label: const Text('تجربة تنبيه الاهتزاز'),
+                  ),
+                  ListTile(
+                    key: const Key('bulk-reset-setting'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.restart_alt_rounded),
+                    title: const Text('إعادة تقدم مجموعة صفحات أو أحزاب'),
+                    onTap: () {
+                      Navigator.pop(modalContext);
+                      unawaited(_showBulkReset());
+                    },
+                  ),
+                  ListTile(
+                    key: const Key('quran-search-setting'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.search_rounded),
+                    title: const Text('البحث عن آية بالكتابة'),
+                    onTap: () {
+                      Navigator.pop(modalContext);
+                      unawaited(_showQuranSearch());
                     },
                   ),
                   ListTile(
@@ -2214,6 +2469,19 @@ class _RecitationScreenState extends State<RecitationScreen>
                       );
                     },
                   ),
+                  if (Theme.of(context).platform == TargetPlatform.android)
+                    ListTile(
+                      key: const Key('recognition-diagnostics-setting'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.bug_report_outlined),
+                      title: const Text('معلومات التشخيص'),
+                      subtitle: const Text(
+                          'للمساعدة عند تعذّر التسميع أو إغلاق التطبيق'),
+                      onTap: () {
+                        Navigator.pop(modalContext);
+                        unawaited(_showRecognitionDiagnostics());
+                      },
+                    ),
                   const Divider(),
                   ListTile(
                     key: const Key('reset-current-page-progress'),
@@ -2274,16 +2542,18 @@ class _RecitationScreenState extends State<RecitationScreen>
       textDirection: TextDirection.rtl,
       textScaler: TextScaler.noScaling,
     )..layout();
+    final glyphWidth = painter.width;
+    painter.dispose();
     final boundary = word.position == 0
         ? _hizbBoundariesByAyah['${word.surah}:${word.ayah}']
         : null;
     final boundaryWidth = boundary == null ? 0.0 : fontSize * .78 + 2;
     if (!showAyah || word.ayah == null) {
-      return painter.width + boundaryWidth + 1;
+      return glyphWidth + boundaryWidth + 1;
     }
     final markerSize = (fontSize * .92).clamp(18.0, 22.0);
     final markerDiameter = word.ayah! >= 100 ? markerSize + 8 : markerSize;
-    return painter.width + boundaryWidth + markerDiameter + 4;
+    return glyphWidth + boundaryWidth + markerDiameter + 4;
   }
 
   List<_MushafWordLine> _balanceMushafLines(
@@ -2362,6 +2632,9 @@ class _RecitationScreenState extends State<RecitationScreen>
     required double fontSize,
     required double availableWidth,
   }) {
+    final cacheKey = '${page.label}:$fontSize:$availableWidth';
+    final cached = _layoutCache[cacheKey];
+    if (cached != null) return cached;
     const physicalLineCount = 15;
     final reservedHeadingLines = page.sections.fold<int>(0, (total, section) {
       if (section.ayahs.first.number != 1) return total;
@@ -2413,7 +2686,7 @@ class _RecitationScreenState extends State<RecitationScreen>
       allocated++;
     }
 
-    return [
+    final result = [
       for (var sectionIndex = 0;
           sectionIndex < page.sections.length;
           sectionIndex++)
@@ -2432,21 +2705,28 @@ class _RecitationScreenState extends State<RecitationScreen>
           ),
         ),
     ];
+    if (_layoutCache.length >= 8) _layoutCache.remove(_layoutCache.keys.first);
+    return _layoutCache[cacheKey] = result;
   }
 
   Widget _buildMushafPage(
     BuildContext context,
     _RecitationPage page,
-    int pageIndex,
-  ) {
-    final isActive = pageIndex == _selectedPageIndex;
+    int pageIndex, {
+    Set<String>? listeningAyahs,
+  }) {
+    final isPlayback = listeningAyahs != null;
+    final comfortableReading = _comfortableReading && !isPlayback;
+    final isActive = !isPlayback && pageIndex == _selectedPageIndex;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final usesOpeningPageLayout = pageIndex < 2;
-    final fontSize = _mushafFontSize(page, pageIndex);
+    final usesOpeningPageLayout = pageIndex < 2 || comfortableReading;
+    final fontSize = comfortableReading
+        ? 24 * _readerScale
+        : _mushafFontSize(page, pageIndex);
     final pageColor =
         isDark ? const Color(0xFF101412) : const Color(0xFFFFFEFA);
     final textColor =
-        isDark ? const Color(0xFFF2F0E8) : const Color(0xFF173A32);
+        isDark ? const Color(0xFFF2F0E8) : const Color(0xFF151515);
     final mutedColor =
         isDark ? const Color(0xFFAAB4AF) : const Color(0xFF69756F);
     final dividerColor =
@@ -2491,20 +2771,29 @@ class _RecitationScreenState extends State<RecitationScreen>
           final hizbBoundary = word.position == 0
               ? _hizbBoundariesByAyah['${word.surah}:${word.ayah}']
               : null;
-          return _WordChip(
-            word: word,
-            active: isActive && index == _current,
-            passed: isActive && _acceptedWordIndices.contains(index),
-            error: isActive && _errorWordIndices.contains(index),
-            hidden: _hideVerses &&
-                promptOrdinal == null &&
-                (!isActive ||
-                    (!_acceptedWordIndices.contains(index) &&
-                        !manuallyRevealed)),
-            showAyah: showAyah,
-            fontSize: fontSize,
-            challengePromptOrdinal: promptOrdinal,
-            hizbBoundary: hizbBoundary,
+          return GestureDetector(
+            key: Key('open-ayah-${word.id}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: isPlayback ? null : () => _showAyahDetails(word),
+            child: _WordChip(
+              word: word,
+              active: isActive && index == _current,
+              passed: isActive && _acceptedWordIndices.contains(index),
+              error: isActive && _errorWordIndices.contains(index),
+              hidden: !isPlayback &&
+                  _hideVerses &&
+                  promptOrdinal == null &&
+                  (!isActive ||
+                      (!_acceptedWordIndices.contains(index) &&
+                          !manuallyRevealed)),
+              showAyah: showAyah,
+              fontSize: fontSize,
+              challengePromptOrdinal: promptOrdinal,
+              hizbBoundary: hizbBoundary,
+              listening:
+                  listeningAyahs?.contains('${word.surah}:${word.ayah}') ??
+                      false,
+            ),
           );
         }
 
@@ -2537,6 +2826,13 @@ class _RecitationScreenState extends State<RecitationScreen>
                 color: textColor,
                 fontSize: fontSize,
                 height: 1.2,
+                backgroundColor:
+                    listeningAyahs?.contains('${section.surah.number}:0') ==
+                            true
+                        ? (isDark
+                            ? const Color(0xFF66511B)
+                            : const Color(0xFFF8E6AB))
+                        : null,
               ),
             );
 
@@ -2612,20 +2908,24 @@ class _RecitationScreenState extends State<RecitationScreen>
           }
         }
 
-        final pageBody = usesOpeningPageLayout
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: openingSections,
-                ),
-              )
-            : Column(
-                key: Key('fixed-mushaf-lines-${page.label}'),
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: fixedLines,
-              );
+        final openingBody = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: openingSections,
+        );
+        final pageBody = comfortableReading
+            ? SingleChildScrollView(
+                key: Key('comfortable-page-${page.label}'), child: openingBody)
+            : usesOpeningPageLayout
+                ? Center(
+                    child: openingBody,
+                  )
+                : Column(
+                    key: Key('fixed-mushaf-lines-${page.label}'),
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: fixedLines,
+                  );
 
         final content = SizedBox(
           width: contentWidth,
@@ -2890,15 +3190,18 @@ class _RecitationScreenState extends State<RecitationScreen>
                         ),
                       ],
                       const SizedBox(height: 5),
-                      _MicrophoneStatusCard(
-                        isListening: _state == SessionState.listening,
-                        isRecognizing: _inferenceBusy,
-                        level: _microphoneLevel,
-                        capturedFrames: _capturedFrames,
-                        error: _captureError,
-                        transcript: _lastTranscript,
-                        inferenceTime: _lastInferenceTime,
-                        hasRecitationMistake: _errorWordIndices.isNotEmpty,
+                      ValueListenableBuilder<double>(
+                        valueListenable: _microphoneLevel,
+                        builder: (context, level, _) => _MicrophoneStatusCard(
+                          isListening: _state == SessionState.listening,
+                          isRecognizing: _inferenceBusy,
+                          level: level,
+                          capturedFrames: _capturedFrames,
+                          error: _captureError,
+                          transcript: _lastTranscript,
+                          inferenceTime: _lastInferenceTime,
+                          hasRecitationMistake: _errorWordIndices.isNotEmpty,
+                        ),
                       ),
                       const SizedBox(height: 5),
                       if (_hideVerses &&
@@ -4024,6 +4327,7 @@ class _WordChip extends StatelessWidget {
     this.fontSize = 25,
     this.challengePromptOrdinal,
     this.hizbBoundary,
+    this.listening = false,
   });
 
   final QuranWord word;
@@ -4035,6 +4339,7 @@ class _WordChip extends StatelessWidget {
   final double fontSize;
   final int? challengePromptOrdinal;
   final WarshNavigationPosition? hizbBoundary;
+  final bool listening;
 
   @override
   Widget build(BuildContext context) {
@@ -4044,23 +4349,23 @@ class _WordChip extends StatelessWidget {
         (word.ayah ?? 0) >= 100 ? markerSize + 8 : markerSize;
     return AnimatedContainer(
       key: Key(
-        challengePromptOrdinal == null
-            ? '${error ? 'error' : hidden ? 'hidden' : 'visible'}-word-${word.id}'
-            : 'challenge-prompt-$challengePromptOrdinal',
+        listening
+            ? 'listening-word-${word.id}'
+            : challengePromptOrdinal == null
+                ? '${error ? 'error' : hidden ? 'hidden' : 'visible'}-word-${word.id}'
+                : 'challenge-prompt-$challengePromptOrdinal',
       ),
-      duration: const Duration(milliseconds: 280),
+      duration: Duration.zero,
       curve: Curves.easeOutCubic,
       padding: const EdgeInsets.symmetric(horizontal: .5),
       decoration: BoxDecoration(
-        color: error
-            ? (isDark ? const Color(0xFF4A2422) : const Color(0xFFF8DCD8))
-            : hidden
-                ? Colors.transparent
-                : passed
-                    ? (isDark
-                        ? const Color(0xFF173B2D)
-                        : const Color(0xFFE3F1EA))
-                    : active
+        color: listening
+            ? (isDark ? const Color(0xFF66511B) : const Color(0xFFF8E6AB))
+            : error
+                ? (isDark ? const Color(0xFF4A2422) : const Color(0xFFF8DCD8))
+                : hidden
+                    ? Colors.transparent
+                    : active && !passed
                         ? (isDark
                             ? const Color(0xFF66511B)
                             : const Color(0xFFE9C979))
@@ -4103,20 +4408,16 @@ class _WordChip extends StatelessWidget {
                 fontFamily: 'KFGQPCWarsh',
                 fontSize: fontSize,
                 height: 1.08,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                fontWeight: FontWeight.w400,
                 color: hidden
                     ? Colors.transparent
-                    : passed
+                    : error
                         ? (isDark
-                            ? const Color(0xFF72D6A9)
-                            : const Color(0xFF397460))
-                        : error
-                            ? (isDark
-                                ? const Color(0xFFFF9388)
-                                : const Color(0xFF9B3D35))
-                            : (isDark
-                                ? const Color(0xFFF2F0E8)
-                                : const Color(0xFF173A32)),
+                            ? const Color(0xFFFF9388)
+                            : const Color(0xFF9B3D35))
+                        : (isDark
+                            ? const Color(0xFFF2F0E8)
+                            : const Color(0xFF151515)),
               ),
             ),
           ),

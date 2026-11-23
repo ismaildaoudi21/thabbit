@@ -27,7 +27,7 @@ A Flutter offline-first Quran memorisation app covering the complete Quran in th
   automatic continuation when the passage crosses a Mushaf page
 - Easy, medium, and difficult assistance levels; session results, revision
   history, streaks, weekly activity, reviewed words, and completed tests
-- Page-wide tracking: begin anywhere or return to a previous ayah
+- Selectable ayah starts with anchored tracking to prevent unintended jumps
 - Strict mistake barrier: later words cannot advance until the unresolved word
   is corrected
 - Repeated-evidence “possible mistake” feedback with red word-position marking
@@ -35,7 +35,7 @@ A Flutter offline-first Quran memorisation app covering the complete Quran in th
 - Matching KFGQPC Warsh Unicode font bundled locally
 - Real microphone capture as mono 16-bit PCM at 16 kHz
 - Fixed 20 ms audio frames with input-level feedback
-- Local six-second rolling-window CTC recognition with ONNX Runtime
+- Local adaptive three-to-six-second rolling-window CTC recognition with ONNX Runtime
 - SentencePiece decoding and transcript-driven word progress
 - Compact runtime tajwid-context analysis derived internally from the current
   KFGQPC page; no tajwid-rule label is shown in the reader UI
@@ -44,9 +44,12 @@ A Flutter offline-first Quran memorisation app covering the complete Quran in th
 - Explicit rejection of Hafs `مالك` at the Warsh `ملك` position
 - Start, pause, resume, reset, and app-lifecycle handling
 - Widget and PCM framing tests
-- No network access and no audio persistence
+- No microphone audio persistence or upload; core reading, recitation and search work offline
+- Optional, explicitly requested Warsh streaming from MP3Quran and browser links to tafsir
+- Launch walkthrough with a persistent hide option and access from Settings
+- Selectable recitation starts, larger reading mode and bulk coverage resets
 
-The microphone is connected to the bundled acoustic model. Once at least one second of audio is buffered, the app attempts local inference approximately every half-second and advances highlighting only from recognized text. A single clearly recognized word can be highlighted without waiting for a two-word phrase. Inference requests do not overlap, and only the latest six seconds of PCM remain in memory. A possible mistake is shown only after five consecutive matching observations; an intervening result resets unconfirmed evidence so temporary model revisions do not flash red.
+The microphone is connected to the bundled acoustic model. Once at least one second of audio is buffered, the app attempts local inference on a 200 ms audio cadence and advances highlighting only from recognized text. A single clearly recognized word can be highlighted without waiting for a two-word phrase. Inference requests do not overlap, and only the latest six seconds of PCM remain in memory. A possible mistake is shown only after five consecutive matching observations; an intervening result resets unconfirmed evidence so temporary model revisions do not flash red.
 
 The runtime tajwid layer is deliberately compact: it derives rule context from
 the already-bundled Quran words instead of shipping the 14 MB research audit.

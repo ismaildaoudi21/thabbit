@@ -38,13 +38,16 @@ class RollingAudioBuffer {
     }
   }
 
-  Float32List? snapshot() {
+  Float32List? snapshot({int? maximumSamples}) {
     if (!isReady) return null;
-    final result = Float32List(_length);
-    final start = (_writeIndex - _length) % _samples.length;
-    for (var index = 0; index < _length; index++) {
-      result[index] = _samples[(start + index) % _samples.length];
-    }
+    final count =
+        maximumSamples == null ? _length : math.min(_length, maximumSamples);
+    if (count <= 0) throw ArgumentError.value(maximumSamples, 'maximumSamples');
+    final result = Float32List(count);
+    final start = (_writeIndex - count) % _samples.length;
+    final firstLength = math.min(count, _samples.length - start);
+    result.setRange(0, firstLength, _samples, start);
+    if (firstLength < count) result.setRange(firstLength, count, _samples);
     return result;
   }
 

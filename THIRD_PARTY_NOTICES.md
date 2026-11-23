@@ -1,6 +1,32 @@
 # Third-party notices and public-release review
 
-**Reviewed:** 2026-08-23
+**Reviewed:** 2026-11-08
+
+## Optional ayah tools added in Android 0.1.3 build 5
+
+**Android 0.1.4 build 6:** runtime audio now uses explicit whole-surah archive
+downloads for the same three EveryAyah reciters, with local passage playback
+only. MP3Quran streaming and external Quran.com tafsir routes have been removed.
+Audio is not bundled. Provider ZIPs include `000_license.html`, pointing to
+the provider's license website; a new unrestricted redistribution grant is
+not asserted. See `docs/ANDROID_SURAH_DOWNLOADS.md` for current behavior.
+
+- Tafsir al-Muyassar: King Fahad Quran Complex, retrieved from
+  [Tanzil](https://tanzil.net/trans/ar.muyassar), January 7, 2011 text edition.
+  [Tanzil translation terms](https://tanzil.net/trans/) permit non-commercial
+  use; other uses require the translator/publisher's permission. Source text
+  is preserved. Do not assume a third-party mirror's license overrides this.
+- Counting-boundary primitives: Quranpedia / quran-ws, pinned revision
+  `076255281ec6f76241d7e901e27072733d02a18d`, MIT at that revision. Full notice
+  in `tools/sources/ayah_resources/mapping-LICENSE` and the app's license screen.
+- Optional Warsh recordings are requested from EveryAyah, with MP3Quran still
+  providing separate whole-surah streaming. Recordings are not bundled in
+  the APK. Source availability, checksums and a recording-rights grant are
+  separate matters; no new audio redistribution permission is asserted.
+
+Pinned source hashes and source URLs are documented in
+`tools/sources/ayah_resources/README.md` and `tools/build_ayah_resources.py`.
+The public-release review requirements below remain applicable.
 
 This file records engineering provenance and the licensing questions that must
 be resolved before publishing every current repository asset. It is not legal

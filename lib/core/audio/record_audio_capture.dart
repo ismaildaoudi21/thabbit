@@ -87,7 +87,15 @@ class RecordAudioCapture implements AudioCapture {
         _advanceAndroidAudioSource();
         _frames.addError(error, stackTrace ?? StackTrace.current);
       },
-      onDone: () => _capturing = false,
+      onDone: () {
+        final interrupted = _capturing && !_disposed;
+        _capturing = false;
+        if (interrupted) {
+          _recorderNeedsReplacement = true;
+          _frames.addError(const MicrophoneUnavailable(
+              'The microphone stream was interrupted.'));
+        }
+      },
     );
   }
 

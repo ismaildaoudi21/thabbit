@@ -424,18 +424,12 @@ class UserProgressStore {
       _preferences.setString(_storageKey, progress.encode());
 }
 
-bool shouldAdvanceCompletedRevisionPage({
-  required Set<int> previouslyAccepted,
-  required Set<int> currentlyAccepted,
-  required int pageWordCount,
+bool shouldAdvanceRevisionPage({
+  required bool reachedPageEnd,
   required bool challengeActive,
   required bool transitionPending,
 }) =>
-    !challengeActive &&
-    !transitionPending &&
-    pageWordCount > 0 &&
-    currentlyAccepted.length == pageWordCount &&
-    currentlyAccepted.any((index) => !previouslyAccepted.contains(index));
+    !challengeActive && !transitionPending && reachedPageEnd;
 
 DateTime _dateOnly(DateTime value) =>
     DateTime(value.year, value.month, value.day);

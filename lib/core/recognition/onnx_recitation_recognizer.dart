@@ -19,6 +19,9 @@ class OnnxRecitationRecognizer implements RecitationRecognizer {
   OrtSession? _session;
   CtcVocabulary? _vocabulary;
   Future<void>? _initializing;
+  static const _androidChannel = MethodChannel('thabbit/local_ctc');
+  bool get _useAndroidEngine =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   @override
   Future<void> initialize() => _initializing ??= _initialize();
@@ -27,6 +30,12 @@ class OnnxRecitationRecognizer implements RecitationRecognizer {
     try {
       final vocabularySource = await rootBundle.loadString(vocabularyAsset);
       final vocabulary = CtcVocabulary.fromJson(vocabularySource);
+      if (_useAndroidEngine) {
+        await _androidChannel
+            .invokeMethod<void>('initialize', {'modelAsset': modelAsset});
+        _vocabulary = vocabulary;
+        return;
+      }
       final session = await _runtime.createSessionFromAsset(
         modelAsset,
         options: OrtSessionOptions(
@@ -47,7 +56,9 @@ class OnnxRecitationRecognizer implements RecitationRecognizer {
     } catch (error) {
       _initializing = null;
       throw RecognitionUnavailable(
-          'Could not load the offline CTC model: $error');
+        'Could not load the offline CTC model: $error',
+        code: error is PlatformException ? error.code : null,
+      );
     }
   }
 
@@ -59,6 +70,32 @@ class OnnxRecitationRecognizer implements RecitationRecognizer {
     }
     final session = _session;
     final vocabulary = _vocabulary;
+    if (_useAndroidEngine && vocabulary != null) {
+      try {
+        final result = await _androidChannel
+            .invokeMapMethod<String, dynamic>('transcribe', {
+          'waveform': waveform,
+          'vocabularySize': vocabulary.size,
+        });
+        if (result == null) {
+          throw const FormatException('Missing CTC response.');
+        }
+        return RecognitionResult(
+          transcript:
+              vocabulary.decodeCtc((result['tokenIds'] as List).cast<int>()),
+          inferenceTime: Duration(microseconds: result['microseconds'] as int),
+        );
+      } catch (error) {
+        // A native memory failure releases the session. A subsequent attempt
+        // must initialize again instead of trusting the previously cached future.
+        _initializing = null;
+        _vocabulary = null;
+        throw RecognitionUnavailable(
+          'Offline CTC inference failed: $error',
+          code: error is PlatformException ? error.code : null,
+        );
+      }
+    }
     if (session == null || vocabulary == null) {
       throw const RecognitionUnavailable(
         'The offline CTC model did not finish initializing.',
@@ -141,6 +178,10 @@ class OnnxRecitationRecognizer implements RecitationRecognizer {
 
   @override
   Future<void> dispose() async {
+    if (_useAndroidEngine) {
+      await _initializing?.catchError((Object _) {});
+      await _androidChannel.invokeMethod<void>('dispose');
+    }
     final session = _session;
     _session = null;
     _vocabulary = null;
