@@ -26,6 +26,11 @@ jobs:
 
       - run: flutter pub get
 
+      # download.onnxruntime.ai serves an invalid certificate, which breaks
+      # Swift package resolution. See the script for details.
+      - name: Skip the unused ONNX Runtime extensions download
+        run: python3 tools/ios/use_local_onnxruntime_spm.py
+
       - run: flutter build ios --release --no-codesign
 
       - name: Package unsigned IPA

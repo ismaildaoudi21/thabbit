@@ -16,6 +16,7 @@ This copy of the project is prepared for an **iPhone-only** iOS build
 | App Store | `ITSAppUsesNonExemptEncryption = false` (the app uses only HTTPS), plus an app `PrivacyInfo.xcprivacy` (no tracking and no collected data, which matches the Play listing; check it against your App Store privacy answers). |
 | Xcode project | The new files are added to the Runner target. The broken `ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = AppIcon` value is fixed to `YES`. |
 | CI | `codemagic.yaml` (recommended) and `.github/workflows/ios-unsigned.yml` (alternative). |
+| ONNX package workaround | `tools/ios/use_local_onnxruntime_spm.py` runs before each iOS build. `download.onnxruntime.ai` currently serves a certificate for another domain, so Xcode can't download the unused `onnxruntime_extensions` binary. The script points the plugin at a copy of the same Swift package without that binary, and the ONNX Runtime binary itself still comes from GitHub with its checksum. Remove the script and its CI steps once that host serves a valid certificate again. |
 
 All iOS plugins (`flutter_onnxruntime`, `record_ios`, `shared_preferences`,
 `wakelock_plus`, `package_info_plus`) support Swift Package Manager, so no

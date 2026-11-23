@@ -21,6 +21,11 @@ definitions:
     - &pub_get
       name: Get Flutter packages
       script: flutter pub get
+    - &ort_spm_workaround
+      # download.onnxruntime.ai serves an invalid certificate, which breaks
+      # Swift package resolution. See the script for details.
+      name: Skip the unused ONNX Runtime extensions download
+      script: python3 tools/ios/use_local_onnxruntime_spm.py
 
 workflows:
   # No Apple account needed. Produces an unsigned .ipa that you can sideload
@@ -33,6 +38,7 @@ workflows:
     scripts:
       - *fetch_model
       - *pub_get
+      - *ort_spm_workaround
       - name: Build iOS app without code signing
         script: flutter build ios --release --no-codesign
       - name: Package unsigned IPA
@@ -65,6 +71,7 @@ workflows:
     scripts:
       - *fetch_model
       - *pub_get
+      - *ort_spm_workaround
       - name: Set up code signing on the Xcode project
         script: xcode-project use-profiles
       - name: Build signed IPA
