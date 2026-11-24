@@ -4,8 +4,11 @@
 
 definitions:
   environment: &environment
-    flutter: 3.44.8 # version this project is verified with
-    xcode: latest
+    flutter: 3.44.8 # version this project is verified with; Xcode 27 needs 3.44.8+
+    # Pinned: Codemagic's `latest` alias moves to a new major Xcode only after
+    # an announcement, so it still built with the iOS 26 SDK. 27.2 resolves to
+    # the newest 27.2.x patch (iOS 27.2 SDK).
+    xcode: "27.2"
   scripts:
     - &fetch_model
       name: Fetch the ONNX model from Git LFS
