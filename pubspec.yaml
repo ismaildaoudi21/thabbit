@@ -9,9 +9,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # 23.x needs compileSdk 37 (and AndroidX libraries that require it), which
+  # Android Gradle Plugin 9.0.1 used here does not support yet.
+  flutter_local_notifications: ^22.0.0
   flutter_onnxruntime: ^1.8.3
+  flutter_timezone: ^5.1.1
   record: ^7.1.1
   shared_preferences: ^2.5.5
+  timezone: ^0.11.2
   wakelock_plus: ^1.7.0
 
 dev_dependencies:
@@ -37,10 +42,15 @@ flutter:
     - assets/quran/warsh/warsh_navigation_v1.json
     - assets/quran/ayah_resources_v1.json
     - assets/models/warsh_ctc_mobile/
+    - assets/fonts/AmiriQuran-OFL.txt
   fonts:
     - family: KFGQPCWarsh
       fonts:
         - asset: assets/fonts/warsh.10.ttf
+    # Eastern (Mashriqi) script option. SIL Open Font License 1.1.
+    - family: AmiriQuran
+      fonts:
+        - asset: assets/fonts/AmiriQuran-Regular.ttf
 
 flutter_launcher_icons:
   android: ic_launcher

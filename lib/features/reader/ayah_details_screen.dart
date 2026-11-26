@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/audio/ayah_audio.dart';
 import '../../core/quran/ayah_resources.dart';
+import '../../core/quran/mushaf_script.dart';
 import '../../core/quran/warsh_quran.dart';
 import 'mushaf_listening_screen.dart';
 
@@ -56,6 +57,7 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
       widget.surah.number, _from, _to, widget.surah.ayahCount, _reciter);
   Map<String, Object> get _downloadArgs =>
       _resources!.surahDownload(widget.surah.number, _reciter);
+  MushafScript get _script => MushafScriptSetting.current;
 
   @override
   void initState() {
@@ -180,8 +182,11 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
     if (event.timeStamp - start.timeStamp >= kLongPressTimeout) return;
     final delta = event.position - start.position;
     if (delta.dx.abs() < 48 || delta.dx.abs() < delta.dy.abs() * 1.5) return;
-    final next = _selected + (delta.dx < 0 ? 1 : -1);
+    // Like turning a page in an Arabic mushaf: the next ayah lies to the
+    // left, so dragging toward the right brings it in.
+    final next = _selected + (delta.dx > 0 ? 1 : -1);
     if (next < 1 || next > widget.surah.ayahCount) return;
+    unawaited(HapticFeedback.selectionClick());
     unawaited(_selectAyah(next));
   }
 
@@ -346,6 +351,16 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
     }
   }
 
+  Future<void> _copyTafsir() async {
+    final text = _resources!.tafsir(widget.surah.number, _selected).join('\n\n');
+    await Clipboard.setData(ClipboardData(
+        text: '$text\n\n— التفسير الميسر، ${widget.surah.nameArabic} $_selected'));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text('نُسخ التفسير', textDirection: TextDirection.rtl)));
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed && !_showingMushaf) {
@@ -364,125 +379,281 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
   String _time(int ms) =>
       '${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}';
 
-  Widget _verseCard(ColorScheme colors) => Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      padding: const EdgeInsets.all(16),
+  Widget _pill(ColorScheme colors, IconData icon, String label) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-          color: colors.primaryContainer.withValues(alpha: .35),
-          borderRadius: BorderRadius.circular(24)),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(children: [
-          IconButton(
-              key: const Key('previous-tafsir-ayah'),
-              tooltip: 'الآية السابقة',
-              onPressed:
-                  _selected > 1 ? () => _selectAyah(_selected - 1) : null,
-              icon: const Icon(Icons.chevron_right,
-                  textDirection: TextDirection.ltr)),
-          Expanded(
-              child: Text('${widget.surah.nameArabic} • الآية $_selected',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: colors.primary, fontWeight: FontWeight.w700))),
-          IconButton(
-              key: const Key('next-tafsir-ayah'),
-              tooltip: 'الآية التالية',
-              onPressed: _selected < widget.surah.ayahCount
-                  ? () => _selectAyah(_selected + 1)
-                  : null,
-              icon: const Icon(Icons.chevron_left,
-                  textDirection: TextDirection.ltr))
-        ]),
-        ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 142),
-            child: SingleChildScrollView(
-                child: SelectableText(
-                    _ayah.words.map((w) => w.display).join(' '),
-                    key: const Key('selected-ayah-text'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontFamily: 'KFGQPCWarsh',
-                        fontSize: 27,
-                        height: 1.7)))),
+          color: colors.surface.withValues(alpha: .7),
+          borderRadius: BorderRadius.circular(99)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 14, color: colors.primary),
+        const SizedBox(width: 5),
+        Flexible(
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w600))),
       ]));
 
-  Widget _tafsirPane() => ListView(
-          key: const Key('tafsir-pane'),
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-          children: [
-            Row(children: [
-              const Expanded(
-                  child: Text('التفسير الميسر',
+  Widget _verseCard(ColorScheme colors) {
+    final script = _script;
+    final count = widget.surah.ayahCount;
+    return Container(
+        margin: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
+        decoration: BoxDecoration(
+            gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [
+                  colors.primaryContainer.withValues(alpha: .75),
+                  colors.secondaryContainer.withValues(alpha: .45),
+                ]),
+            border: Border.all(color: colors.primary.withValues(alpha: .18)),
+            borderRadius: BorderRadius.circular(28)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            IconButton.filledTonal(
+                key: const Key('previous-tafsir-ayah'),
+                tooltip: 'الآية السابقة',
+                onPressed:
+                    _selected > 1 ? () => _selectAyah(_selected - 1) : null,
+                icon: const Icon(Icons.chevron_right,
+                    textDirection: TextDirection.ltr)),
+            Expanded(
+                child: Column(children: [
+              Text('سورة ${widget.surah.nameArabic}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: colors.primary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _pill(colors, Icons.format_list_numbered_rtl,
+                        'الآية ${script.number(_selected)}/${script.number(count)}'),
+                    _pill(colors, Icons.auto_stories_outlined,
+                        'صفحة ${script.number(int.parse(canonicalWarshPageLabel(_ayah.page)))}'),
+                  ]),
+            ])),
+            IconButton.filledTonal(
+                key: const Key('next-tafsir-ayah'),
+                tooltip: 'الآية التالية',
+                onPressed:
+                    _selected < count ? () => _selectAyah(_selected + 1) : null,
+                icon: const Icon(Icons.chevron_left,
+                    textDirection: TextDirection.ltr)),
+          ]),
+          const SizedBox(height: 8),
+          ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 150),
+              child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: SelectableText(
+                      script.text(_ayah.words.map((w) => w.display).join(' ')),
+                      key: const Key('selected-ayah-text'),
+                      textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 21, fontWeight: FontWeight.w700))),
-              IconButton(
-                  tooltip: 'تصغير التفسير',
-                  onPressed: _tafsirSize > 16
-                      ? () => setState(() => _tafsirSize--)
-                      : null,
-                  icon: const Icon(Icons.text_decrease)),
-              IconButton(
-                  tooltip: 'تكبير التفسير',
-                  onPressed: _tafsirSize < 27
-                      ? () => setState(() => _tafsirSize++)
-                      : null,
-                  icon: const Icon(Icons.text_increase))
-            ]),
-            const Text('مجمع الملك فهد لطباعة المصحف الشريف',
-                style: TextStyle(fontSize: 12)),
-            const SizedBox(height: 16),
-            if (_resources!
-                .tafsirContext(widget.surah.number, _selected)
-                .isNotEmpty)
-              const Padding(
-                  padding: EdgeInsets.only(bottom: 16),
-                  child: Text(
-                      'قد يشرح النص جزءًا من آية مجاورة لاختلاف مواضع عدّ الآيات في المصدر.')),
-            SelectableText(
-                _resources!.tafsir(widget.surah.number, _selected).join('\n\n'),
-                key: const Key('muyassar-text'),
-                style: TextStyle(fontSize: _tafsirSize, height: 1.9)),
-            const SizedBox(height: 24),
-            const Row(children: [
-              Icon(Icons.offline_pin_outlined, size: 16),
-              SizedBox(width: 8),
-              Text('التفسير متاح دائمًا دون إنترنت')
-            ]),
-            const SizedBox(height: 8),
-            const Text(
-                'نص المصدر عبر Tanzil.net محفوظ كما ورد، وقد يشرح أوجه قراءة أخرى.',
-                style: TextStyle(fontSize: 12)),
-          ]);
+                          fontFamily: script.fontFamily,
+                          fontSize: 27 * script.fontScale,
+                          height: script == MushafScript.mashriqi ? 2 : 1.7)))),
+          const SizedBox(height: 10),
+          Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                      key: const Key('ayah-position-in-surah'),
+                      minHeight: 4,
+                      value: _selected / count,
+                      backgroundColor: colors.surface.withValues(alpha: .6)))),
+          const SizedBox(height: 6),
+          Text('اسحب يمينًا للآية التالية ويسارًا للسابقة',
+              style: TextStyle(
+                  fontSize: 11,
+                  color: colors.onSurfaceVariant.withValues(alpha: .9))),
+        ]));
+  }
+
+  Widget _sectionTitle(String title, IconData icon, ColorScheme colors) =>
+      Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(children: [
+            Icon(icon, size: 20, color: colors.primary),
+            const SizedBox(width: 8),
+            Text(title,
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          ]));
+
+  BoxDecoration _cardDecoration(ColorScheme colors) => BoxDecoration(
+      color: colors.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(22),
+      border: Border.all(color: colors.outlineVariant.withValues(alpha: .5)));
+
+  /// A card that is itself a Material, so list tiles inside it can paint
+  /// their ink and backgrounds.
+  Widget _materialCard(ColorScheme colors,
+          {required Widget child, EdgeInsets padding = EdgeInsets.zero}) =>
+      Material(
+          color: colors.surfaceContainerLow,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: .5))),
+          child: Padding(padding: padding, child: child));
+
+  Widget _tafsirPane(ColorScheme colors) {
+    final hasContext =
+        _resources!.tafsirContext(widget.surah.number, _selected).isNotEmpty;
+    return ListView(
+        key: const Key('tafsir-pane'),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: [
+          Row(children: [
+            Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(14)),
+                child: Icon(Icons.menu_book_rounded, color: colors.primary)),
+            const SizedBox(width: 12),
+            const Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text('التفسير الميسر',
+                      style:
+                          TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                  Text('مجمع الملك فهد لطباعة المصحف الشريف',
+                      style: TextStyle(fontSize: 12)),
+                ])),
+            Container(
+                decoration: BoxDecoration(
+                    color: colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(99)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                      tooltip: 'تصغير التفسير',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _tafsirSize > 16
+                          ? () => setState(() => _tafsirSize--)
+                          : null,
+                      icon: const Icon(Icons.text_decrease, size: 20)),
+                  IconButton(
+                      tooltip: 'تكبير التفسير',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _tafsirSize < 27
+                          ? () => setState(() => _tafsirSize++)
+                          : null,
+                      icon: const Icon(Icons.text_increase, size: 20)),
+                  IconButton(
+                      key: const Key('copy-tafsir'),
+                      tooltip: 'نسخ التفسير',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _copyTafsir,
+                      icon: const Icon(Icons.copy_rounded, size: 19)),
+                ])),
+          ]),
+          const SizedBox(height: 14),
+          if (hasContext)
+            Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                    color: colors.tertiaryContainer.withValues(alpha: .6),
+                    borderRadius: BorderRadius.circular(16)),
+                child: Row(children: [
+                  Icon(Icons.info_outline_rounded,
+                      size: 18, color: colors.onTertiaryContainer),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                      child: Text(
+                          'قد يشرح النص جزءًا من آية مجاورة لاختلاف مواضع عدّ الآيات في المصدر.',
+                          style: TextStyle(fontSize: 13, height: 1.6))),
+                ])),
+          Container(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+              decoration: _cardDecoration(colors),
+              child: SelectableText(
+                  _resources!.tafsir(widget.surah.number, _selected).join('\n\n'),
+                  key: const Key('muyassar-text'),
+                  style: TextStyle(fontSize: _tafsirSize, height: 2))),
+          const SizedBox(height: 16),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            Chip(
+                avatar: Icon(Icons.offline_pin_outlined,
+                    size: 16, color: colors.primary),
+                label: const Text('متاح دائمًا دون إنترنت'),
+                visualDensity: VisualDensity.compact),
+            const Chip(
+                avatar: Icon(Icons.source_outlined, size: 16),
+                label: Text('Tanzil.net'),
+                visualDensity: VisualDensity.compact),
+          ]),
+          const SizedBox(height: 8),
+          const Text(
+              'نص المصدر محفوظ كما ورد، وقد يشرح أوجه قراءة أخرى.',
+              style: TextStyle(fontSize: 12)),
+        ]);
+  }
 
   Widget _listeningPane(ColorScheme colors) {
     final plan = _plan;
     final contextAllowed = plan.contextAyahs.isEmpty || _contextAccepted;
     final busy = _checking || _downloading;
+    final count = widget.surah.ayahCount;
     return ListView(
         key: const Key('listening-pane'),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: [
-          DropdownButtonFormField<String>(
-              key: ValueKey('ayah-reciter-${_reciter.id}'),
-              initialValue: _reciter.id,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                  labelText: 'القارئ • ورش عن نافع',
-                  prefixIcon: Icon(Icons.record_voice_over_outlined)),
-              items: [
-                for (final r in WarshReciter.choices)
-                  DropdownMenuItem(value: r.id, child: Text(r.name))
-              ],
-              onChanged: busy ? null : (id) => _selectReciter(id!)),
-          const SizedBox(height: 8),
-          const Text('يُحفظ اختيار القارئ تلقائيًا.',
-              style: TextStyle(fontSize: 12)),
-          const SizedBox(height: 18),
+          Container(
+              padding: const EdgeInsets.all(16),
+              decoration: _cardDecoration(colors),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _sectionTitle(
+                        'القارئ', Icons.record_voice_over_outlined, colors),
+                    DropdownButtonFormField<String>(
+                        key: ValueKey('ayah-reciter-${_reciter.id}'),
+                        initialValue: _reciter.id,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                            labelText: 'ورش عن نافع',
+                            filled: true,
+                            fillColor: colors.surface,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16))),
+                        items: [
+                          for (final r in WarshReciter.choices)
+                            DropdownMenuItem(value: r.id, child: Text(r.name))
+                        ],
+                        onChanged: busy ? null : (id) => _selectReciter(id!)),
+                    const SizedBox(height: 6),
+                    const Text('يُحفظ اختيار القارئ تلقائيًا.',
+                        style: TextStyle(fontSize: 12)),
+                  ])),
+          const SizedBox(height: 12),
           Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                  color: colors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(20)),
+                  color: _saved
+                      ? colors.primaryContainer.withValues(alpha: .45)
+                      : colors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                      color: _saved
+                          ? colors.primary.withValues(alpha: .35)
+                          : colors.outlineVariant.withValues(alpha: .5))),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -498,8 +669,8 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                               _saved
                                   ? 'السورة محفوظة دون إنترنت'
                                   : 'تحميل السورة كاملة',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700)))
+                              style: const TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.w800)))
                     ]),
                     const SizedBox(height: 8),
                     Text(_saved
@@ -513,23 +684,30 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                           child: LinearProgressIndicator()),
                     if (_downloading) ...[
                       const SizedBox(height: 12),
-                      LinearProgressIndicator(
-                          value: _downloadTotal > 0
-                              ? (_downloadDone / _downloadTotal).clamp(0, 1)
-                              : null),
+                      ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                              minHeight: 6,
+                              value: _downloadTotal > 0
+                                  ? (_downloadDone / _downloadTotal).clamp(0, 1)
+                                  : null)),
                       const SizedBox(height: 8),
                       Text(_downloadTotal > 0
                           ? 'جارٍ تحميل السورة… ${(_downloadDone * 100 / _downloadTotal).round()}٪'
                           : 'جارٍ تجهيز التحميل…'),
-                      TextButton(
-                          key: const Key('cancel-surah-download'),
-                          onPressed: () => _audio.command('cancelDownload'),
-                          child: const Text('إلغاء التحميل'))
+                      Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton(
+                              key: const Key('cancel-surah-download'),
+                              onPressed: () => _audio.command('cancelDownload'),
+                              child: const Text('إلغاء التحميل')))
                     ],
                     if (!_saved && !_downloading) ...[
                       const SizedBox(height: 12),
                       FilledButton.icon(
                           key: const Key('download-surah-audio'),
+                          style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(48)),
                           onPressed: busy ? null : _download,
                           icon: const Icon(Icons.download_rounded),
                           label: const Text('تحميل السورة كاملة')),
@@ -539,70 +717,94 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                           style: TextStyle(fontSize: 12))
                     ],
                     if ((_saved || _complete > 0) && !_downloading)
-                      TextButton.icon(
-                          key: const Key('delete-surah-audio'),
-                          onPressed: busy ? null : _delete,
-                          icon: const Icon(Icons.delete_outline, size: 18),
-                          label: const Text('حذف تسجيل السورة من الجهاز')),
+                      Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                              key: const Key('delete-surah-audio'),
+                              onPressed: busy ? null : _delete,
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              label: const Text('حذف تسجيل السورة من الجهاز'))),
                   ])),
-          const SizedBox(height: 20),
-          const Text('اختر المقطع',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 10),
-          Wrap(spacing: 8, children: [
-            ActionChip(
-                key: const Key('listen-selected-ayah'),
-                avatar: const Icon(Icons.short_text, size: 18),
-                label: const Text('هذه الآية'),
-                onPressed: () => _range(_selected, _selected)),
-            ActionChip(
-                key: const Key('listen-whole-surah'),
-                avatar: const Icon(Icons.queue_music, size: 18),
-                label: const Text('السورة كاملة'),
-                onPressed: () => _range(1, widget.surah.ayahCount))
-          ]),
+          const SizedBox(height: 12),
+          _materialCard(colors,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _sectionTitle('اختر المقطع', Icons.tune_rounded, colors),
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      ChoiceChip(
+                          key: const Key('listen-selected-ayah'),
+                          avatar: const Icon(Icons.short_text, size: 18),
+                          label: const Text('هذه الآية'),
+                          selected: _from == _selected && _to == _selected,
+                          onSelected: (_) => _range(_selected, _selected)),
+                      ChoiceChip(
+                          key: const Key('listen-to-surah-end'),
+                          avatar: const Icon(Icons.low_priority_rounded,
+                              size: 18),
+                          label: const Text('من هنا إلى آخرها'),
+                          selected: _from == _selected &&
+                              _to == count &&
+                              _selected != count,
+                          onSelected: (_) => _range(_selected, count)),
+                      ChoiceChip(
+                          key: const Key('listen-whole-surah'),
+                          avatar: const Icon(Icons.queue_music, size: 18),
+                          label: const Text('السورة كاملة'),
+                          selected: _from == 1 && _to == count,
+                          onSelected: (_) => _range(1, count)),
+                    ]),
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      Expanded(
+                          child: DropdownButtonFormField<int>(
+                              key: ValueKey('passage-from-$_from'),
+                              initialValue: _from,
+                              decoration: const InputDecoration(
+                                  labelText: 'من الآية'),
+                              isExpanded: true,
+                              items: [
+                                for (var i = 1; i <= count; i++)
+                                  DropdownMenuItem(value: i, child: Text('$i'))
+                              ],
+                              onChanged: (n) => _range(n!, _to < n ? n : _to))),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: DropdownButtonFormField<int>(
+                              key: ValueKey('passage-to-$_from-$_to'),
+                              initialValue: _to,
+                              decoration: const InputDecoration(
+                                  labelText: 'إلى الآية'),
+                              isExpanded: true,
+                              items: [
+                                for (var i = _from; i <= count; i++)
+                                  DropdownMenuItem(value: i, child: Text('$i'))
+                              ],
+                              onChanged: (n) => _range(_from, n!)))
+                    ]),
+                    if (plan.contextAyahs.isNotEmpty)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: CheckboxListTile(
+                              key: const Key('accept-audio-context'),
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('السماح بالمقطع الأوسع'),
+                              subtitle: Text(
+                                  'التسجيل الأصلي يشمل أيضًا جزءًا من الآيات ${plan.contextAyahs.join('، ')} لاختلاف حدود العدّ.'),
+                              value: _contextAccepted,
+                              onChanged: (v) =>
+                                  setState(() => _contextAccepted = v!))),
+                  ])),
           const SizedBox(height: 16),
-          Row(children: [
-            Expanded(
-                child: DropdownButtonFormField<int>(
-                    key: ValueKey('passage-from-$_from'),
-                    initialValue: _from,
-                    decoration: const InputDecoration(labelText: 'من الآية'),
-                    isExpanded: true,
-                    items: [
-                      for (var i = 1; i <= widget.surah.ayahCount; i++)
-                        DropdownMenuItem(value: i, child: Text('$i'))
-                    ],
-                    onChanged: (n) => _range(n!, _to < n ? n : _to))),
-            const SizedBox(width: 12),
-            Expanded(
-                child: DropdownButtonFormField<int>(
-                    key: ValueKey('passage-to-$_from-$_to'),
-                    initialValue: _to,
-                    decoration: const InputDecoration(labelText: 'إلى الآية'),
-                    isExpanded: true,
-                    items: [
-                      for (var i = _from; i <= widget.surah.ayahCount; i++)
-                        DropdownMenuItem(value: i, child: Text('$i'))
-                    ],
-                    onChanged: (n) => _range(_from, n!)))
-          ]),
-          if (plan.contextAyahs.isNotEmpty)
-            Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: CheckboxListTile(
-                    key: const Key('accept-audio-context'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('السماح بالمقطع الأوسع'),
-                    subtitle: Text(
-                        'التسجيل الأصلي يشمل أيضًا جزءًا من الآيات ${plan.contextAyahs.join('، ')} لاختلاف حدود العدّ.'),
-                    value: _contextAccepted,
-                    onChanged: (v) => setState(() => _contextAccepted = v!))),
-          const SizedBox(height: 20),
           FilledButton.icon(
               key: const Key('play-ayah-audio'),
               style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(54)),
+                  minimumSize: const Size.fromHeight(58),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20)),
+                  textStyle: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w800)),
               onPressed:
                   _saved && !busy && contextAllowed && _state != 'loading'
                       ? _play
@@ -618,7 +820,9 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                       ? 'إيقاف مؤقت'
                       : _state == 'paused'
                           ? 'متابعة التلاوة'
-                          : 'استماع للمقطع')),
+                          : _from == _to
+                              ? 'استماع للآية $_from'
+                              : 'استماع للآيات $_from–$_to')),
           if (_duration > 0) ...[
             const SizedBox(height: 10),
             Text(
@@ -632,16 +836,21 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
             Text('${_time(_position)} / ${_time(_duration)}',
                 textAlign: TextAlign.center)
           ],
-          SwitchListTile(
-              key: const Key('repeat-ayah-audio'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('تكرار المقطع'),
-              subtitle: const Text('إعادة الآيات المحددة تلقائيًا حتى توقفها'),
-              value: _repeat,
-              onChanged: (v) {
-                setState(() => _repeat = v);
-                unawaited(_command('repeat', {'enabled': v}));
-              }),
+          const SizedBox(height: 8),
+          _materialCard(colors,
+              child: SwitchListTile(
+                  key: const Key('repeat-ayah-audio'),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22)),
+                  secondary: Icon(Icons.repeat_rounded, color: colors.primary),
+                  title: const Text('تكرار المقطع'),
+                  subtitle:
+                      const Text('إعادة الآيات المحددة تلقائيًا حتى توقفها'),
+                  value: _repeat,
+                  onChanged: (v) {
+                    setState(() => _repeat = v);
+                    unawaited(_command('repeat', {'enabled': v}));
+                  })),
           const SizedBox(height: 12),
           const Text(
               'الاستماع محلي بعد التحميل. يتوقف الميكروفون أثناء فتح هذه الشاشة. ارجع إلى المصحف لاستئناف التسميع.',
@@ -656,7 +865,10 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
         textDirection: TextDirection.rtl,
         child: Scaffold(
             key: const Key('ayah-details-screen'),
-            appBar: AppBar(title: const Text('التفسير والتلاوة')),
+            appBar: AppBar(
+                centerTitle: true,
+                title: const Text('التفسير والتلاوة',
+                    style: TextStyle(fontWeight: FontWeight.w800))),
             body: SafeArea(
                 child: Column(children: [
               _ayahSwipeRegion(_verseCard(colors)),
@@ -665,6 +877,11 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                   child: SizedBox(
                       width: double.infinity,
                       child: SegmentedButton<int>(
+                          showSelectedIcon: false,
+                          style: SegmentedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(46),
+                              textStyle: const TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w700)),
                           segments: const [
                             ButtonSegment(
                                 value: 0,
@@ -681,11 +898,22 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                           onSelectionChanged: (s) =>
                               setState(() => _tab = s.first)))),
               if (_error != null)
-                Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                    child: Text(_error!,
-                        key: const Key('ayah-audio-error'),
-                        style: TextStyle(color: colors.error))),
+                Container(
+                    margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                        color: colors.errorContainer,
+                        borderRadius: BorderRadius.circular(14)),
+                    child: Row(children: [
+                      Icon(Icons.error_outline_rounded,
+                          size: 18, color: colors.onErrorContainer),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          child: Text(_error!,
+                              key: const Key('ayah-audio-error'),
+                              style:
+                                  TextStyle(color: colors.onErrorContainer))),
+                    ])),
               if (_resources == null)
                 Expanded(
                     child: Center(
@@ -697,19 +925,22 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
               else
                 Expanded(
                     child: IndexedStack(index: _tab, children: [
-                  _ayahSwipeRegion(_tafsirPane()),
+                  _ayahSwipeRegion(_tafsirPane(colors)),
                   _listeningPane(colors)
                 ])),
               if (_tab == 0 && (_state == 'playing' || _state == 'paused'))
-                ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.headphones),
-                    title: Text('${_reciter.name} • الآيات $_from–$_to'),
-                    trailing: IconButton(
-                        onPressed: _play,
-                        icon: Icon(_state == 'playing'
-                            ? Icons.pause
-                            : Icons.play_arrow))),
+                Material(
+                    color: colors.surfaceContainerHigh,
+                    child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.graphic_eq_rounded,
+                            color: colors.primary),
+                        title: Text('${_reciter.name} • الآيات $_from–$_to'),
+                        trailing: IconButton.filled(
+                            onPressed: _play,
+                            icon: Icon(_state == 'playing'
+                                ? Icons.pause
+                                : Icons.play_arrow)))),
             ]))));
   }
 }

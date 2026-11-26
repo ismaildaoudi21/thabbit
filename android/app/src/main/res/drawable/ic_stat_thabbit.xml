@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome status-bar icon for revision reminders: an open book with
+     three sound lines, after the app logo. Android tints it automatically. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,19.2C10.1,17.8 7.6,17 5,17H3V7h2c2.6,0 5.1,0.8 7,2.2c1.9,-1.4 4.4,-2.2 7,-2.2h2v10h-2c-2.6,0 -5.1,0.8 -7,2.2zM11.2,10.6C9.6,9.6 7.7,9 5.6,8.9v6.2c2,0.1 3.9,0.6 5.6,1.5zM12.8,16.6c1.7,-0.9 3.6,-1.4 5.6,-1.5V8.9c-2.1,0.1 -4,0.7 -5.6,1.7z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.25,2h1.5v5h-1.5zM8.25,3.5h1.5v3.5h-1.5zM14.25,3.5h1.5v3.5h-1.5z" />
+</vector>

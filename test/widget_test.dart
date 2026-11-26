@@ -877,6 +877,18 @@ void main() {
 
     await tester.tap(find.byKey(const Key('progress-dashboard-button')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('streak-card')), findsOneWidget);
+    expect(find.byKey(const Key('daily-challenges-card')), findsOneWidget);
+    // Streak and daily-challenge cards come first; scroll to the rest.
+    final dashboardScroll = find.descendant(
+      of: find.byKey(const Key('progress-dashboard-list')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('weekly-progress-chart')),
+      200,
+      scrollable: dashboardScroll,
+    );
     expect(find.byKey(const Key('weekly-progress-chart')), findsOneWidget);
     Navigator.of(tester.element(find.byKey(const Key('weekly-progress-chart'))))
         .pop();
@@ -912,6 +924,14 @@ void main() {
 
     await tester.tap(find.byKey(const Key('progress-dashboard-button')));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('active-revision-plan-card')),
+      200,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('progress-dashboard-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
     expect(find.byKey(const Key('active-revision-plan-card')), findsOneWidget);
   });
 
@@ -969,6 +989,20 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('progress-dashboard-button')));
+    await tester.pumpAndSettle();
+    // Streak and daily-challenge cards come first; scroll to the rest.
+    final dashboardScroll = find.descendant(
+      of: find.byKey(const Key('progress-dashboard-list')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('surah-revision-progress-button')),
+      200,
+      scrollable: dashboardScroll,
+    );
+    await tester.ensureVisible(
+      find.byKey(const Key('surah-revision-progress-button')),
+    );
     await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const Key('surah-revision-progress-button')),
@@ -1036,6 +1070,8 @@ void main() {
       ),
     );
     expect(find.byKey(const Key('mistakes-log-button')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('mistakes-log-button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('mistakes-log-button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('mistakes-history-list')), findsOneWidget);
@@ -1631,10 +1667,14 @@ void main() {
         .first;
     final whole = find.byKey(const Key('listen-whole-surah'));
     await tester.scrollUntilVisible(whole, 180, scrollable: scrollable);
+    await tester.ensureVisible(whole);
+    await tester.pumpAndSettle();
     await tester.tap(whole);
     await tester.pumpAndSettle();
     final play = find.byKey(const Key('play-ayah-audio'));
     await tester.scrollUntilVisible(play, 180, scrollable: scrollable);
+    await tester.ensureVisible(play);
+    await tester.pumpAndSettle();
     await tester.tap(play);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('mushaf-listening-screen')), findsOneWidget);
@@ -1650,14 +1690,14 @@ void main() {
     expect(first, findsNothing);
     expect(find.byKey(const Key('listening-word-1:2:1')), findsOneWidget);
     final listeningPages = find.byKey(const Key('listening-mushaf-pages'));
-    await tester.drag(listeningPages, const Offset(-72, 0));
+    await tester.drag(listeningPages, const Offset(72, 0));
     await tester.pumpAndSettle();
     expect(
         tester
             .widget<Text>(find.byKey(const Key('listening-page-number')))
             .data,
         'صفحة 2');
-    await tester.drag(listeningPages, const Offset(72, 0));
+    await tester.drag(listeningPages, const Offset(-72, 0));
     await tester.pumpAndSettle();
     expect(
         tester

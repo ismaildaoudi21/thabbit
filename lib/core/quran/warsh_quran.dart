@@ -58,7 +58,27 @@ class QuranWord {
     if (hasPronominalSmallYeh && normalized.endsWith('هي')) {
       return normalized.substring(0, normalized.length - 1);
     }
-    return normalized;
+    return _spokenFinalHamzaForm(display, normalized) ?? normalized;
+  }
+
+  // The Uthmani rasm writes some final hamzas on a waw followed by a silent
+  // alif: جَزَٰٓؤُاْ, شُرَكَٰٓؤُاْ, نَبَؤُاْ, يَبْدَؤُاْ, اِ۪مْرُؤٌاْ. The normalized source
+  // keeps both letters ("جزاوا"), while recitation and the speech model use
+  // the spoken spelling (جزاء, نبأ, امرؤ). The hamza's seat in that spelling
+  // follows the vowel before it: after damma it stays on a waw (امرؤ ->
+  // امرو); after fatha or a long ā it becomes an alif or a hamza on the line
+  // (نبأ -> نبا, جزاء -> جزا once normalization drops the hamza).
+  static final _finalHamzaOnWaw = RegExp(
+    '([\u064B-\u0653\u0670]*)\u0624[\u064B-\u065F]*'
+    '\u0627\u0652[\u06D6-\u06ED\u200F]*\$',
+  );
+
+  static String? _spokenFinalHamzaForm(String display, String normalized) {
+    final match = _finalHamzaOnWaw.firstMatch(display);
+    if (match == null || !normalized.endsWith('وا')) return null;
+    final stem = normalized.substring(0, normalized.length - 2);
+    if (match.group(1)!.contains('ُ')) return '$stemو';
+    return stem.endsWith('ا') ? stem : '$stemا';
   }
 
   factory QuranWord.fromJson(

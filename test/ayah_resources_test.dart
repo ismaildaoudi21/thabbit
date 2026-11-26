@@ -434,7 +434,7 @@ void main() {
 
   for (final useListeningTab in [false, true]) {
     testWidgets(
-        'left swipes advance ayahs and right swipes return in ${useListeningTab ? 'listening' : 'tafsir'}',
+        'right swipes advance ayahs and left swipes return in ${useListeningTab ? 'listening' : 'tafsir'}',
         (tester) async {
       await open(tester);
       if (useListeningTab) await listening(tester);
@@ -442,21 +442,21 @@ void main() {
       String ayahText(int number) => quran.surahs.first.ayahs[number - 1].words
           .map((word) => word.display)
           .join(' ');
-      await tester.drag(text, const Offset(220, 0));
-      await tester.pumpAndSettle();
-      expect(tester.widget<SelectableText>(text).data, ayahText(1));
       await tester.drag(text, const Offset(-220, 0));
       await tester.pumpAndSettle();
-      expect(tester.widget<SelectableText>(text).data, ayahText(2));
+      expect(tester.widget<SelectableText>(text).data, ayahText(1));
       await tester.drag(text, const Offset(220, 0));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SelectableText>(text).data, ayahText(2));
+      await tester.drag(text, const Offset(-220, 0));
       await tester.pumpAndSettle();
       expect(tester.widget<SelectableText>(text).data, ayahText(1));
       for (var number = 2; number <= 7; number++) {
-        await tester.drag(text, const Offset(-220, 0));
+        await tester.drag(text, const Offset(220, 0));
         await tester.pumpAndSettle();
         expect(tester.widget<SelectableText>(text).data, ayahText(number));
       }
-      await tester.drag(text, const Offset(-220, 0));
+      await tester.drag(text, const Offset(220, 0));
       await tester.pumpAndSettle();
       expect(tester.widget<SelectableText>(text).data, ayahText(7));
     });
@@ -469,7 +469,7 @@ void main() {
     await tester.ensureVisible(tafsir);
     await tester.pumpAndSettle();
     await tester.dragFrom(tester.getTopLeft(tafsir) + const Offset(200, 20),
-        const Offset(-180, 0));
+        const Offset(180, 0));
     await tester.pumpAndSettle();
     final selected = find.byKey(const Key('selected-ayah-text'));
     final thirdAyah =
@@ -479,14 +479,14 @@ void main() {
     await gesture.down(tester.getCenter(selected),
         timeStamp: const Duration(seconds: 1));
     await tester.pump(const Duration(milliseconds: 600));
-    await gesture.moveBy(const Offset(-180, 0),
+    await gesture.moveBy(const Offset(180, 0),
         timeStamp: const Duration(milliseconds: 1700));
     await gesture.up(timeStamp: const Duration(milliseconds: 1750));
     await tester.pumpAndSettle();
     expect(tester.widget<SelectableText>(selected).data, thirdAyah);
   });
 
-  testWidgets('listening left arrows and swipes advance with page limits',
+  testWidgets('listening left arrows and right swipes advance with page limits',
       (tester) async {
     final surah = quran.surahs.first;
     state = 'playing';
@@ -507,22 +507,22 @@ void main() {
     await tester.tap(next);
     await tester.pumpAndSettle();
     expect(find.text('صفحة 2'), findsOneWidget);
-    await tester.drag(pages, const Offset(-440, 0));
+    await tester.drag(pages, const Offset(440, 0));
     await tester.pumpAndSettle();
     expect(find.text('صفحة 3'), findsOneWidget);
-    await tester.drag(pages, const Offset(440, 0));
+    await tester.drag(pages, const Offset(-440, 0));
     await tester.pumpAndSettle();
     expect(find.text('صفحة 2'), findsOneWidget);
     await tester.tap(previous);
     await tester.pumpAndSettle();
-    await tester.drag(pages, const Offset(440, 0));
+    await tester.drag(pages, const Offset(-440, 0));
     await tester.pumpAndSettle();
     expect(find.text('صفحة 1'), findsOneWidget);
     tester.widget<PageView>(pages).controller!.jumpToPage(603);
     await tester.pumpAndSettle();
     expect(find.text('صفحة 604'), findsOneWidget);
     expect(tester.widget<IconButton>(next).onPressed, isNull);
-    await tester.drag(pages, const Offset(-440, 0));
+    await tester.drag(pages, const Offset(440, 0));
     await tester.pumpAndSettle();
     expect(find.text('صفحة 604'), findsOneWidget);
     expect(calls.where((call) => call.method == 'seek'), isEmpty);
@@ -562,12 +562,12 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await slowSwipe(-72);
+    await slowSwipe(72);
     expect(controller.page, firstPage.toDouble());
     expect(find.text('صفحة ${firstPage + 1}'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     expect(controller.page, firstPage.toDouble());
-    await slowSwipe(72);
+    await slowSwipe(-72);
     expect(controller.page, (firstPage - 1).toDouble());
     expect(find.text('صفحة $firstPage'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
@@ -598,7 +598,7 @@ void main() {
     final activePage = int.parse(canonicalWarshPageLabel(surah.ayahs[26].page));
     expect(activePage, greaterThan(firstPage));
     final gesture = await tester.startGesture(tester.getCenter(pages));
-    await gesture.moveBy(const Offset(72, 0));
+    await gesture.moveBy(const Offset(-72, 0));
     currentClip = plan.clips.length - 1;
     await tester.pump(const Duration(milliseconds: 250));
     expect(controller.page, (firstPage - 1).toDouble());

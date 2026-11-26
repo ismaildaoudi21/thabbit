@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../core/audio/ayah_audio.dart';
 import '../../core/quran/ayah_resources.dart';
+import '../../core/quran/mushaf_script.dart';
 import '../../core/quran/warsh_quran.dart';
 
 typedef PlaybackPageBuilder = Widget Function(
@@ -149,7 +150,9 @@ class _MushafListeningScreenState extends State<MushafListeningScreen>
     }
     _swipeStartPage = null;
     final direction = deliberate ? _swipeDistance : velocity;
-    _browseToPage(start + (direction < 0 ? 1 : -1));
+    // Same as the main reader and a printed Arabic mushaf: the next page lies
+    // to the left, so a drag toward the right turns forward.
+    _browseToPage(start + (direction > 0 ? 1 : -1));
   }
 
   Widget _pageViewport() => Listener(
@@ -415,6 +418,7 @@ class ListeningQuranPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final script = MushafScriptSetting.current;
     final spans = <InlineSpan>[];
     final highlight = dark ? const Color(0xFF66511B) : const Color(0xFFF8E6AB);
     for (final surah in quran.surahs) {
@@ -426,7 +430,8 @@ class ListeningQuranPage extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w600)));
           if (surah.hasBasmala) {
             spans.add(TextSpan(
-                text: '${quran.basmalaWords.map((w) => w.display).join(' ')}\n',
+                text:
+                    '${script.text(quran.basmalaWords.map((w) => w.display).join(' '))}\n',
                 style: TextStyle(
                     backgroundColor:
                         highlightedAyahs.contains('${surah.number}:0')
@@ -436,7 +441,7 @@ class ListeningQuranPage extends StatelessWidget {
         }
         spans.add(TextSpan(
             text:
-                '${ayah.words.map((w) => w.display).join(' ')} ﴿${ayah.number}﴾ ',
+                '${script.text(ayah.words.map((w) => w.display).join(' '))} ﴿${script.number(ayah.number)}﴾ ',
             style: TextStyle(
                 backgroundColor:
                     highlightedAyahs.contains('${surah.number}:${ayah.number}')
@@ -459,9 +464,10 @@ class ListeningQuranPage extends StatelessWidget {
                             key: Key('listening-page-text-$page'),
                             textAlign: TextAlign.justify,
                             style: TextStyle(
-                                fontFamily: 'KFGQPCWarsh',
-                                fontSize: 23,
-                                height: 1.8,
+                                fontFamily: script.fontFamily,
+                                fontSize: 23 * script.fontScale,
+                                height:
+                                    script == MushafScript.mashriqi ? 2.1 : 1.8,
                                 color: dark
                                     ? colors.onSurface
                                     : const Color(0xFF151515))))))));

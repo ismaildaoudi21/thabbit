@@ -198,7 +198,8 @@ class UserProgressSnapshot {
     this.activePlan,
     this.revisedWordIds = const <String>{},
     this.mistakes = const <RecitationMistakeRecord>[],
-  });
+    Set<String>? activeDays,
+  }) : _activeDays = activeDays;
 
   static const empty = UserProgressSnapshot(<RevisionSessionRecord>[]);
 
@@ -206,6 +207,30 @@ class UserProgressSnapshot {
   final RevisionPlan? activePlan;
   final Set<String> revisedWordIds;
   final List<RecitationMistakeRecord> mistakes;
+  final Set<String>? _activeDays;
+
+  /// Every local day (yyyy-MM-dd) with at least one session. Stored apart
+  /// from [sessions], which keeps only the latest 100, so long streaks and
+  /// the best streak survive.
+  Set<String> get activeDays => {
+        ...?_activeDays,
+        for (final session in sessions) dayKey(session.startedAt.toLocal()),
+      };
+
+  UserProgressSnapshot _copy({
+    List<RevisionSessionRecord>? sessions,
+    RevisionPlan? activePlan,
+    Set<String>? revisedWordIds,
+    List<RecitationMistakeRecord>? mistakes,
+    Set<String>? activeDays,
+  }) =>
+      UserProgressSnapshot(
+        sessions ?? this.sessions,
+        activePlan: activePlan ?? this.activePlan,
+        revisedWordIds: revisedWordIds ?? this.revisedWordIds,
+        mistakes: mistakes ?? this.mistakes,
+        activeDays: activeDays ?? _activeDays,
+      );
 
   int get sessionCount => sessions.length;
   int get completedChallenges => sessions
@@ -236,20 +261,30 @@ class UserProgressSnapshot {
           sessions.length;
 
   int streak({DateTime? now}) {
-    if (sessions.isEmpty) return 0;
+    final days = activeDays;
+    if (days.isEmpty) return 0;
     final today = _dateOnly(now ?? DateTime.now());
-    final activeDays = sessions
-        .map((session) => _dateOnly(session.startedAt.toLocal()))
-        .toSet();
-    var cursor = activeDays.contains(today)
-        ? today
-        : today.subtract(const Duration(days: 1));
+    var cursor = days.contains(dayKey(today)) ? today : _previousDay(today);
     var count = 0;
-    while (activeDays.contains(cursor)) {
+    while (days.contains(dayKey(cursor))) {
       count++;
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = _previousDay(cursor);
     }
     return count;
+  }
+
+  /// The longest run of consecutive active days ever recorded.
+  int bestStreak() {
+    final days = activeDays.map(DateTime.parse).toList()..sort();
+    var best = 0;
+    var run = 0;
+    DateTime? previous;
+    for (final day in days) {
+      run = previous != null && _previousDay(day) == previous ? run + 1 : 1;
+      best = math.max(best, run);
+      previous = day;
+    }
+    return best;
   }
 
   List<int> lastSevenDays({DateTime? now}) {
@@ -264,20 +299,15 @@ class UserProgressSnapshot {
 
   UserProgressSnapshot add(RevisionSessionRecord record) {
     final updated = <RevisionSessionRecord>[record, ...sessions];
-    return UserProgressSnapshot(
-      List.unmodifiable(updated.take(math.min(100, updated.length))),
-      activePlan: activePlan,
-      revisedWordIds: revisedWordIds,
-      mistakes: mistakes,
+    return _copy(
+      sessions: List.unmodifiable(updated.take(math.min(100, updated.length))),
+      activeDays: Set.unmodifiable(
+        {...activeDays, dayKey(record.startedAt.toLocal())},
+      ),
     );
   }
 
-  UserProgressSnapshot withPlan(RevisionPlan plan) => UserProgressSnapshot(
-        sessions,
-        activePlan: plan,
-        revisedWordIds: revisedWordIds,
-        mistakes: mistakes,
-      );
+  UserProgressSnapshot withPlan(RevisionPlan plan) => _copy(activePlan: plan);
 
   UserProgressSnapshot markRevisedWords(Iterable<String> wordIds) {
     final additions = wordIds
@@ -285,11 +315,8 @@ class UserProgressSnapshot {
             (wordId) => wordId.isNotEmpty && !revisedWordIds.contains(wordId))
         .toSet();
     if (additions.isEmpty) return this;
-    return UserProgressSnapshot(
-      sessions,
-      activePlan: activePlan,
+    return _copy(
       revisedWordIds: Set.unmodifiable({...revisedWordIds, ...additions}),
-      mistakes: mistakes,
     );
   }
 
@@ -299,13 +326,10 @@ class UserProgressSnapshot {
         revisedWordIds.every((id) => !removed.contains(id))) {
       return this;
     }
-    return UserProgressSnapshot(
-      sessions,
-      activePlan: activePlan,
+    return _copy(
       revisedWordIds: Set.unmodifiable(
         revisedWordIds.where((id) => !removed.contains(id)),
       ),
-      mistakes: mistakes,
     );
   }
 
@@ -342,25 +366,19 @@ class UserProgressSnapshot {
       occurrence,
       ...mistakes.where((mistake) => mistake.wordId != wordId),
     ];
-    return UserProgressSnapshot(
-      sessions,
-      activePlan: activePlan,
-      revisedWordIds: revisedWordIds,
+    return _copy(
       mistakes: List.unmodifiable(updated.take(math.min(500, updated.length))),
     );
   }
 
   UserProgressSnapshot clearMistakes() {
     if (mistakes.isEmpty) return this;
-    return UserProgressSnapshot(
-      sessions,
-      activePlan: activePlan,
-      revisedWordIds: revisedWordIds,
-    );
+    return _copy(mistakes: const <RecitationMistakeRecord>[]);
   }
 
   String encode() => jsonEncode({
-        'version': 3,
+        'version': 4,
+        'activeDays': activeDays.toList()..sort(),
         'activePlan': activePlan?.toJson(),
         'revisedWordIds': revisedWordIds.toList()..sort(),
         'mistakes': mistakes.map((mistake) => mistake.toJson()).toList(),
@@ -370,7 +388,7 @@ class UserProgressSnapshot {
   factory UserProgressSnapshot.decode(String source) {
     final json = jsonDecode(source) as Map<String, dynamic>;
     final version = json['version'];
-    if (version != 1 && version != 2 && version != 3) {
+    if (version is! int || version < 1 || version > 4) {
       throw const FormatException('Unsupported progress schema.');
     }
     return UserProgressSnapshot(
@@ -385,13 +403,19 @@ class UserProgressSnapshot {
         final Map<String, dynamic> value => RevisionPlan.fromJson(value),
         _ => null,
       },
-      revisedWordIds: version == 2 || version == 3
+      revisedWordIds: version >= 2
           ? Set.unmodifiable(
               (json['revisedWordIds'] as List<dynamic>? ?? const <dynamic>[])
                   .whereType<String>(),
             )
           : const <String>{},
-      mistakes: version == 3
+      // Older schemas have no list; their days come from the saved sessions.
+      activeDays: Set.unmodifiable(
+        (json['activeDays'] as List<dynamic>? ?? const <dynamic>[])
+            .whereType<String>()
+            .where((day) => DateTime.tryParse(day) != null),
+      ),
+      mistakes: version >= 3
           ? List.unmodifiable(
               (json['mistakes'] as List<dynamic>? ?? const <dynamic>[]).map(
                 (item) => RecitationMistakeRecord.fromJson(
@@ -433,6 +457,16 @@ bool shouldAdvanceRevisionPage({
 
 DateTime _dateOnly(DateTime value) =>
     DateTime(value.year, value.month, value.day);
+
+// Calendar arithmetic rather than subtracting 24 hours, so a daylight-saving
+// change can never skip or repeat a day.
+DateTime _previousDay(DateTime day) =>
+    DateTime(day.year, day.month, day.day - 1);
+
+/// Local calendar day as yyyy-MM-dd.
+String dayKey(DateTime value) => '${value.year.toString().padLeft(4, '0')}-'
+    '${value.month.toString().padLeft(2, '0')}-'
+    '${value.day.toString().padLeft(2, '0')}';
 
 bool hasSameRevisionPlanConfiguration(RevisionPlan left, RevisionPlan right) =>
     left.startHizb == right.startHizb &&

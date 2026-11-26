@@ -92,13 +92,16 @@ extension _ReaderTools on _RecitationScreenState {
                             ? 'بداية الصفحة'
                             : 'سورة ${_quran!.surahs[_words[i].surah! - 1].nameArabic} • الآية ${_words[i].ayah}'),
                         subtitle: Text(
-                            _words
+                            MushafScriptSetting.current.text(_words
                                 .skip(i)
                                 .take(5)
                                 .map((w) => w.display)
-                                .join(' '),
-                            style: const TextStyle(
-                                fontFamily: 'KFGQPCWarsh', fontSize: 20)),
+                                .join(' ')),
+                            style: TextStyle(
+                                fontFamily:
+                                    MushafScriptSetting.current.fontFamily,
+                                fontSize: 20 *
+                                    MushafScriptSetting.current.fontScale)),
                         onTap: () => Navigator.pop(context, i)),
                 ]))));
     if (index != null && mounted) await _setRecitationStart(index);

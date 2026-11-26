@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/quran/mushaf_script.dart';
 import '../../core/quran/warsh_quran.dart';
 import '../../core/recognition/recitation_progress_tracker.dart';
 
@@ -88,13 +89,18 @@ class _QuranSearchScreenState extends State<QuranSearchScreen> {
                               title: Text(
                                   'سورة ${result.surah.nameArabic} • الآية ${result.ayah.number}'),
                               subtitle: Text(
-                                  result.ayah.words
+                                  MushafScriptSetting.current.text(result
+                                      .ayah.words
                                       .map((w) => w.display)
-                                      .join(' '),
+                                      .join(' ')),
                                   maxLines: 3,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontFamily: 'KFGQPCWarsh', fontSize: 20)),
+                                  style: TextStyle(
+                                      fontFamily: MushafScriptSetting
+                                          .current.fontFamily,
+                                      fontSize: 20 *
+                                          MushafScriptSetting
+                                              .current.fontScale)),
                               onTap: () => Navigator.pop(context, result));
                         }))
           ]))));
