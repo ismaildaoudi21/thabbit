@@ -31,7 +31,15 @@ class RevisionSessionRecord {
     required this.completed,
     this.difficulty,
     this.thumunId,
+    this.ayahCount,
+    this.firstAyah,
+    this.lastAyah,
+    this.miniTestId,
   });
+
+  /// Words per ayah across the Warsh mushaf (77,427 / 6,214), used to
+  /// estimate ayahs for sessions saved before ayahs were recorded.
+  static const averageWordsPerAyah = 12.5;
 
   final String id;
   final DateTime startedAt;
@@ -47,6 +55,19 @@ class RevisionSessionRecord {
   final int mistakeCount;
   final int hintsUsed;
   final bool completed;
+
+  /// Ayahs recited to their end in this session. Older records have none.
+  final int? ayahCount;
+
+  /// The first and last ayah reached, as "surah:ayah".
+  final String? firstAyah;
+  final String? lastAyah;
+
+  /// Shared by the rounds of one mini test.
+  final String? miniTestId;
+
+  /// Ayahs recited, estimated from the words for older records.
+  int get ayahs => ayahCount ?? (acceptedWords / averageWordsPerAyah).round();
 
   double get completion =>
       targetWords <= 0 ? 0 : (acceptedWords / targetWords).clamp(0, 1);
@@ -77,6 +98,10 @@ class RevisionSessionRecord {
         'mistakeCount': mistakeCount,
         'hintsUsed': hintsUsed,
         'completed': completed,
+        if (ayahCount != null) 'ayahCount': ayahCount,
+        if (firstAyah != null) 'firstAyah': firstAyah,
+        if (lastAyah != null) 'lastAyah': lastAyah,
+        if (miniTestId != null) 'miniTestId': miniTestId,
       };
 
   factory RevisionSessionRecord.fromJson(Map<String, dynamic> json) {
@@ -98,6 +123,10 @@ class RevisionSessionRecord {
       mistakeCount: json['mistakeCount'] as int,
       hintsUsed: json['hintsUsed'] as int,
       completed: json['completed'] as bool,
+      ayahCount: json['ayahCount'] as int?,
+      firstAyah: json['firstAyah'] as String?,
+      lastAyah: json['lastAyah'] as String?,
+      miniTestId: json['miniTestId'] as String?,
     );
   }
 }
@@ -276,6 +305,8 @@ class UserProgressSnapshot {
       sessions.fold(0, (total, session) => total + session.durationSeconds);
   int get totalAcceptedWords =>
       sessions.fold(0, (total, session) => total + session.acceptedWords);
+  int get totalAyahs =>
+      sessions.fold(0, (total, session) => total + session.ayahs);
   int get totalMistakeOccurrences =>
       mistakes.fold(0, (total, mistake) => total + mistake.count);
   double get averageAccuracy => sessions.isEmpty
@@ -319,13 +350,14 @@ class UserProgressSnapshot {
     return best;
   }
 
+  /// Ayahs recited on each of the last seven days, oldest first.
   List<int> lastSevenDays({DateTime? now}) {
     final today = _dateOnly(now ?? DateTime.now());
     return List<int>.generate(7, (index) {
       final day = today.subtract(Duration(days: 6 - index));
       return sessions
           .where((session) => _dateOnly(session.startedAt.toLocal()) == day)
-          .fold(0, (total, session) => total + session.acceptedWords);
+          .fold(0, (total, session) => total + session.ayahs);
     });
   }
 

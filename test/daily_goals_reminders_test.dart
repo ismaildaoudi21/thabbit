@@ -25,9 +25,8 @@ RevisionSessionRecord _session(
       kind: memorization
           ? RevisionSessionKind.memorization
           : RevisionSessionKind.reading,
-      difficulty: memorization
-          ? difficulty ?? MemorizationDifficulty.medium
-          : null,
+      difficulty:
+          memorization ? difficulty ?? MemorizationDifficulty.medium : null,
       targetWords: accepted,
       acceptedWords: accepted,
       mistakeCount: 0,
@@ -83,7 +82,8 @@ void main() {
       final summary = streakSummary(progress, now: DateTime(2026, 5, 10, 20));
       expect(summary.current, 2);
       expect(summary.todayActive, isTrue);
-      expect(summary.lastSevenDays, [false, false, false, false, false, true, true]);
+      expect(summary.lastSevenDays,
+          [false, false, false, false, false, true, true]);
       expect(summary.nextMilestone, 3);
       expect(gentleStreakMessage(summary), contains('3 أيام'));
       expect(arabicDays(1), 'يوم واحد');
@@ -93,6 +93,26 @@ void main() {
   });
 
   group('daily challenges', () {
+    test('the volume challenge counts ayahs, not words', () {
+      var day = DateTime(2026, 11, 30, 20);
+      while (
+          dailyChallengesFor(UserProgressSnapshot.empty, now: day).first.kind !=
+              DailyChallengeKind.ayahs) {
+        day = day.add(const Duration(days: 1));
+      }
+      final progress = UserProgressSnapshot([
+        RevisionSessionRecord.fromJson({
+          ..._session(day.subtract(const Duration(hours: 2)), accepted: 118)
+              .toJson(),
+          'ayahCount': 9,
+        }),
+      ]);
+      final volume = dailyChallengesFor(progress, now: day).first;
+      expect(volume.title, isNot(contains('كلمة')));
+      expect(volume.title, anyOf(contains('آية'), contains('آيات')));
+      expect(volume.progress, 9);
+    });
+
     test('three challenges are fixed for a day and rotate across days', () {
       final day = DateTime(2026, 11, 26, 10);
       final first = dailyChallengesFor(UserProgressSnapshot.empty, now: day);

@@ -148,7 +148,7 @@ class DailyChallengesCard extends StatelessWidget {
   final List<DailyChallenge> challenges;
 
   static IconData iconFor(DailyChallengeKind kind) => switch (kind) {
-        DailyChallengeKind.words => Icons.record_voice_over_rounded,
+        DailyChallengeKind.ayahs => Icons.record_voice_over_rounded,
         DailyChallengeKind.minutes => Icons.timer_outlined,
         DailyChallengeKind.thumunTest => Icons.quiz_outlined,
         DailyChallengeKind.difficultTest => Icons.military_tech_outlined,

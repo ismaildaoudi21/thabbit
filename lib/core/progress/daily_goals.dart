@@ -4,8 +4,8 @@ import 'user_progress.dart';
 
 /// The kinds of small daily challenge the app can offer.
 enum DailyChallengeKind {
-  /// Recite a number of words (any reading or test).
-  words,
+  /// Recite a number of ayahs (any reading or test).
+  ayahs,
 
   /// Spend a number of minutes revising.
   minutes,
@@ -62,8 +62,8 @@ List<DailyChallenge> dailyChallengesFor(
       .difference(DateTime.utc(2024))
       .inDays;
 
-  final words =
-      sessions.fold<int>(0, (total, session) => total + session.acceptedWords);
+  final ayahs =
+      sessions.fold<int>(0, (total, session) => total + session.ayahs);
   final seconds = sessions.fold<int>(
       0, (total, session) => total + session.durationSeconds);
   final tests = sessions
@@ -77,20 +77,20 @@ List<DailyChallenge> dailyChallengesFor(
           (session.completed || session.completion >= .9))
       .length;
   final pages = sessions
-      .where((session) => session.acceptedWords >= 10)
+      .where((session) => session.ayahs >= 2)
       .map((session) => session.pageNumber)
       .toSet()
       .length;
 
-  const wordTargets = [40, 60, 80, 100, 120];
-  final wordTarget = wordTargets[index % wordTargets.length];
+  const ayahTargets = [5, 8, 10, 12, 15];
+  final ayahTarget = ayahTargets[index % ayahTargets.length];
   final volume = index.isEven
       ? DailyChallenge(
-          kind: DailyChallengeKind.words,
-          title: 'سمّع $wordTarget كلمة',
-          detail: 'كل كلمة يتعرف عليها التطبيق في القراءة أو الاختبار تُحسب.',
-          target: wordTarget,
-          progress: words,
+          kind: DailyChallengeKind.ayahs,
+          title: 'سمّع ${arabicAyahs(ayahTarget)}',
+          detail: 'كل آية تكملها في القراءة أو الاختبار تُحسب.',
+          target: ayahTarget,
+          progress: ayahs,
         )
       : DailyChallenge(
           kind: DailyChallengeKind.minutes,
@@ -128,7 +128,7 @@ List<DailyChallenge> dailyChallengesFor(
       : DailyChallenge(
           kind: DailyChallengeKind.twoPages,
           title: 'راجع صفحتين مختلفتين',
-          detail: 'عشر كلمات على الأقل في كل صفحة.',
+          detail: 'آيتان على الأقل في كل صفحة.',
           target: 2,
           progress: pages,
         );
@@ -227,6 +227,14 @@ String arabicDays(int count) => switch (count) {
       2 => 'يومان',
       >= 3 && <= 10 => '$count أيام',
       _ => '$count يومًا',
+    };
+
+/// "آية واحدة", "آيتين", "5 آيات", "12 آية", after a verb such as «سمّع».
+String arabicAyahs(int count) => switch (count) {
+      1 => 'آية واحدة',
+      2 => 'آيتين',
+      >= 3 && <= 10 => '$count آيات',
+      _ => '$count آية',
     };
 
 /// "دقيقة واحدة", "دقيقتان", "10 دقائق", "15 دقيقة".

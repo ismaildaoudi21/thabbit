@@ -13,6 +13,7 @@ void main() {
     int hints = 1,
     bool completed = true,
     int? thumunId,
+    int? ayahs,
   }) =>
       RevisionSessionRecord(
         id: id,
@@ -29,6 +30,7 @@ void main() {
         mistakeCount: mistakes,
         hintsUsed: hints,
         completed: completed,
+        ayahCount: ayahs,
       );
 
   test('progress and revision plan survive JSON persistence', () {
@@ -265,15 +267,48 @@ void main() {
   test('streak and seven-day activity use local revision days', () {
     final now = DateTime(2026, 8, 28, 12);
     final progress = UserProgressSnapshot([
-      session(id: 'today', day: DateTime(2026, 8, 28), accepted: 10),
-      session(id: 'yesterday', day: DateTime(2026, 8, 27), accepted: 8),
-      session(id: 'before', day: DateTime(2026, 8, 26), accepted: 6),
-      session(id: 'old', day: DateTime(2026, 8, 22), accepted: 50),
+      session(id: 'today', day: DateTime(2026, 8, 28), ayahs: 3),
+      session(id: 'yesterday', day: DateTime(2026, 8, 27), ayahs: 2),
+      session(id: 'before', day: DateTime(2026, 8, 26), ayahs: 1),
+      session(id: 'old', day: DateTime(2026, 8, 22), ayahs: 5),
     ]);
 
     expect(progress.streak(now: now), 3);
-    expect(progress.lastSevenDays(now: now), [50, 0, 0, 0, 6, 8, 10]);
+    expect(progress.lastSevenDays(now: now), [5, 0, 0, 0, 1, 2, 3]);
     expect(progress.completedToday(now: now), 1);
+  });
+
+  test('sessions keep their ayahs; older ones estimate them from words', () {
+    final recorded = RevisionSessionRecord(
+      id: 'new',
+      startedAt: DateTime(2026, 11, 30, 18, 40),
+      durationSeconds: 840,
+      surahNumber: 2,
+      surahName: 'البقرة',
+      pageNumber: 3,
+      kind: RevisionSessionKind.reading,
+      targetWords: 120,
+      acceptedWords: 118,
+      mistakeCount: 2,
+      hintsUsed: 0,
+      completed: true,
+      ayahCount: 9,
+      firstAyah: '2:5',
+      lastAyah: '2:13',
+      miniTestId: 'run-1',
+    );
+    final restored = RevisionSessionRecord.fromJson(recorded.toJson());
+    expect(restored.ayahs, 9);
+    expect(restored.firstAyah, '2:5');
+    expect(restored.lastAyah, '2:13');
+    expect(restored.miniTestId, 'run-1');
+
+    final legacy = RevisionSessionRecord.fromJson(
+      session(id: 'old', day: DateTime(2026, 8, 22), accepted: 50).toJson(),
+    );
+    expect(legacy.ayahCount, isNull);
+    expect(legacy.firstAyah, isNull);
+    expect(legacy.ayahs, 4, reason: '50 words at 12.5 words per ayah');
   });
 
   test('history is capped and a saved plan is retained', () {

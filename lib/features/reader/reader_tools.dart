@@ -224,7 +224,8 @@ extension _ReaderTools on _RecitationScreenState {
     if (start >= 0) await _setRecitationStart(start);
   }
 
-  Future<void> _showAyahDetails(QuranWord word) async {
+  Future<void> _showAyahDetails(QuranWord word,
+      {bool listening = false}) async {
     if (_quran == null || _busy || word.surah == null || word.ayah == null) {
       return;
     }
@@ -267,6 +268,7 @@ extension _ReaderTools on _RecitationScreenState {
             quran: _quran!,
             surah: surah,
             ayah: ayah,
+            initialTab: listening ? 1 : 0,
             pageBuilder: (context, page, highlightedAyahs) {
               final index = _pages.indexWhere((item) => item.label == '$page');
               return _buildMushafPage(context, _pages[index], index,

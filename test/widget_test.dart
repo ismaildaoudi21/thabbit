@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quran_warsh_hifdh/core/audio/audio_capture.dart';
 import 'package:quran_warsh_hifdh/core/audio/audio_frame.dart';
 import 'package:quran_warsh_hifdh/core/progress/user_progress.dart';
+import 'package:quran_warsh_hifdh/core/quran/mushaf_script.dart';
 import 'package:quran_warsh_hifdh/core/quran/warsh_quran.dart';
 import 'package:quran_warsh_hifdh/core/quran/warsh_navigation.dart';
 import 'package:quran_warsh_hifdh/core/quran/ayah_resources.dart';
@@ -131,6 +132,14 @@ void main() {
       'onboarding.hide_walkthrough.v2': true,
     });
   });
+
+  /// Opens one of the reader's tools from the Tools sheet.
+  Future<void> openTool(WidgetTester tester, String key) async {
+    await tester.tap(find.byKey(const Key('reader-tools-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key(key)));
+    await tester.pumpAndSettle();
+  }
 
   Future<void> pumpQuranLoaded(WidgetTester tester) async {
     await tester.pump();
@@ -458,10 +467,7 @@ void main() {
     await pumpQuranLoaded(tester);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('app-walkthrough')), findsNothing);
-    await tester.tap(find.byKey(const Key('reader-settings')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('walkthrough-setting')));
-    await tester.pumpAndSettle();
+    await openTool(tester, 'walkthrough-setting');
     expect(find.byKey(const Key('app-walkthrough')), findsOneWidget);
   });
 
@@ -475,12 +481,12 @@ void main() {
     );
     await pumpQuranLoaded(tester);
 
-    expect(find.byKey(const Key('reader-brand-logo')), findsOneWidget);
+    expect(find.byKey(const Key('reader-tools-button')), findsOneWidget);
     expect(find.text('سورة الفَاتِحة'), findsWidgets);
     expect(find.byKey(const Key('surah-selector')), findsOneWidget);
     expect(find.byKey(const Key('ayah-selector')), findsNothing);
     expect(find.byKey(const Key('page-label')), findsOneWidget);
-    expect(find.text('صفحة 1'), findsOneWidget);
+    expect(find.text('ص 1'), findsOneWidget);
     expect(find.byKey(const Key('basmala-1-1')), findsOneWidget);
     expect(find.byKey(const Key('mushaf-boundary-1')), findsOneWidget);
     expect(
@@ -499,7 +505,7 @@ void main() {
       find.byKey(const Key('memorization-challenge-button')),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('progress-dashboard-button')), findsOneWidget);
+    expect(find.byKey(const Key('reader-tools-button')), findsOneWidget);
     expect(find.text('ابدأ التسميع'), findsOneWidget);
     expect(find.byIcon(Icons.mic_none_rounded), findsOneWidget);
     expect(find.byIcon(Icons.mic_rounded), findsOneWidget);
@@ -622,7 +628,7 @@ void main() {
     await tester.pump();
     await emitInference(tester, audio, frameCount: 50);
     await tester.pumpAndSettle();
-    expect(find.text('صفحة 5'), findsOneWidget);
+    expect(find.text('ص 5'), findsOneWidget);
     expect(audio.isRunning, isTrue);
     final stored = await UserProgressStore(SharedPreferencesAsync()).load();
     expect(stored.revisedWordIds,
@@ -634,7 +640,7 @@ void main() {
     expect(record.targetWords, words.length);
     await emitInference(tester, audio, frameCount: 50);
     await tester.pumpAndSettle();
-    expect(find.text('صفحة 5'), findsOneWidget,
+    expect(find.text('ص 5'), findsOneWidget,
         reason: 'The previous page ending must not turn the new page.');
   });
 
@@ -682,7 +688,7 @@ void main() {
     await tester.pump();
     await emitInference(tester, audio, frameCount: 50);
     await tester.pumpAndSettle();
-    expect(find.text('صفحة 82'), findsOneWidget);
+    expect(find.text('ص 82'), findsOneWidget);
     expect(vibrations, 0);
     final errorWord = find.byKey(Key('error-word-${ending.last.id}'));
     for (var attempt = 0; attempt < 4; attempt++) {
@@ -691,7 +697,7 @@ void main() {
       expect(vibrations, 0);
     }
     await emitInference(tester, audio, frameCount: 10);
-    expect(find.text('صفحة 82'), findsOneWidget);
+    expect(find.text('ص 82'), findsOneWidget);
     expect(errorWord, findsOneWidget);
     expect(find.textContaining('خطأ محتمل'), findsOneWidget);
     expect(vibrations, 1);
@@ -729,7 +735,7 @@ void main() {
     await tester.pump();
     await emitInference(tester, audio, frameCount: 50);
     await tester.pumpAndSettle();
-    expect(find.text('صفحة 604'), findsOneWidget);
+    expect(find.text('ص 604'), findsOneWidget);
     expect(audio.isRunning, isFalse);
     expect(find.text('وصلت إلى نهاية المصحف.'), findsOneWidget);
     final stored = await UserProgressStore(SharedPreferencesAsync()).load();
@@ -752,7 +758,7 @@ void main() {
     await tester.pump();
     await emitInference(tester, audio, frameCount: 50);
     await tester.pumpAndSettle();
-    expect(find.text('صفحة 2'), findsOneWidget);
+    expect(find.text('ص 2'), findsOneWidget);
     expect(audio.isRunning, isTrue);
     final stored = await UserProgressStore(SharedPreferencesAsync()).load();
     expect(stored.revisedWordIds, words.map((w) => w.id).toSet());
@@ -820,12 +826,7 @@ void main() {
     await tester.pumpWidget(HifdhApp(
         audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
     await pumpQuranLoaded(tester);
-    await tester.tap(find.byKey(const Key('reader-settings')));
-    await tester.pumpAndSettle();
-    final search = find.byKey(const Key('quran-search-setting'));
-    await tester.ensureVisible(search);
-    await tester.tap(search);
-    await tester.pumpAndSettle();
+    await openTool(tester, 'quran-search-setting');
     await tester.enterText(
         find.byKey(const Key('quran-search-query')), 'قل اعوذ برب الناس');
     await tester.pumpAndSettle();
@@ -837,7 +838,7 @@ void main() {
             of: find.byKey(const Key('surah-selector')),
             matching: find.byType(Text)))
         .data!;
-    expect(normalizeArabic(surahTitle), normalizeArabic('سورة الناس'));
+    expect(normalizeArabic(surahTitle), normalizeArabic('الناس'));
   });
 
   testWidgets(
@@ -859,7 +860,7 @@ void main() {
     await tester.pumpWidget(HifdhApp(
         audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
     await pumpQuranLoaded(tester);
-    await tester.tap(find.byKey(const Key('reader-settings')));
+    await openTool(tester, 'reader-settings');
     await tester.pumpAndSettle();
     final reset = find.byKey(const Key('bulk-reset-setting'));
     await tester.ensureVisible(reset);
@@ -890,17 +891,20 @@ void main() {
       'onboarding.hide_walkthrough.v2': true,
       'progress.revision_sessions.v1': progress.encode(),
     });
-    Badge badge() => tester.widget<Badge>(find.byKey(const Key('streak-badge')));
+    Badge badge() =>
+        tester.widget<Badge>(find.byKey(const Key('streak-badge')));
 
     await tester.pumpWidget(HifdhApp(
         audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
     await pumpQuranLoaded(tester);
     expect(badge().isLabelVisible, isTrue);
-    expect(find.descendant(
-        of: find.byKey(const Key('streak-badge')), matching: find.text('2')),
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('streak-badge')),
+            matching: find.text('2')),
         findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('progress-dashboard-button')));
+    await openTool(tester, 'progress-dashboard-button');
     await tester.pumpAndSettle();
     Navigator.of(tester.element(find.byKey(const Key('streak-card')))).pop();
     await tester.pumpAndSettle();
@@ -926,7 +930,7 @@ void main() {
     );
     await pumpQuranLoaded(tester);
 
-    await tester.tap(find.byKey(const Key('progress-dashboard-button')));
+    await openTool(tester, 'progress-dashboard-button');
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('streak-card')), findsOneWidget);
     expect(find.byKey(const Key('daily-challenges-card')), findsOneWidget);
@@ -973,7 +977,7 @@ void main() {
     expect(audio.isRunning, isFalse);
     expect(find.byKey(const Key('active-challenge-banner')), findsNothing);
 
-    await tester.tap(find.byKey(const Key('progress-dashboard-button')));
+    await openTool(tester, 'progress-dashboard-button');
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('active-revision-plan-card')),
@@ -1028,13 +1032,14 @@ void main() {
     // In the banner and on the round's intro card.
     expect(find.byKey(const Key('mini-round-dots')), findsNWidgets(2));
     expect(
-      find.textContaining('اختبار قصير • الجولة 1/3 • الفَاتِحة 1–2 • 0/6 كلمة'),
+      find.textContaining('اختبار قصير • الجولة 1/3 • الفَاتِحة 1–2 • 0/2 آية'),
       findsOneWidget,
     );
     expect(find.byKey(const Key('mini-round-intro')), findsOneWidget);
 
     for (var attempt = 0;
-        attempt < 6 && find.byKey(const Key('mini-round-result')).evaluate().isEmpty;
+        attempt < 6 &&
+            find.byKey(const Key('mini-round-result')).evaluate().isEmpty;
         attempt++) {
       await emitInference(tester, audio);
     }
@@ -1103,8 +1108,12 @@ void main() {
   testWidgets('shows and resets the percentage revised for each surah',
       (tester) async {
     final audio = FakeAudioCapture();
+    // The whole first ayah, so one ayah of Al-Fatiha counts as revised.
     await tester.pumpWidget(
-      HifdhApp(audioCapture: audio, recognizer: FakeRecognizer()),
+      HifdhApp(
+        audioCapture: audio,
+        recognizer: FakeRecognizer(transcript: 'الحمد لله رب العالمين'),
+      ),
     );
     await pumpQuranLoaded(tester);
 
@@ -1114,7 +1123,7 @@ void main() {
     await tester.tap(find.text('إيقاف مؤقت'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('progress-dashboard-button')));
+    await openTool(tester, 'progress-dashboard-button');
     await tester.pumpAndSettle();
     // Streak and daily-challenge cards come first; scroll to the rest.
     final dashboardScroll = find.descendant(
@@ -1137,7 +1146,7 @@ void main() {
 
     expect(
         find.byKey(const Key('surah-revision-progress-list')), findsOneWidget);
-    expect(find.textContaining('تمت مراجعة'), findsWidgets);
+    expect(find.textContaining('من 7 آيات •'), findsWidgets);
     expect(
       tester
           .widget<LinearProgressIndicator>(
@@ -1152,7 +1161,7 @@ void main() {
     await tester.tap(find.byKey(const Key('confirm-reset-surah-1')));
     await tester.pumpAndSettle();
 
-    expect(find.text('لم تبدأ مراجعتها بعد'), findsWidgets);
+    expect(find.textContaining('لم تبدأ مراجعتها بعد'), findsWidgets);
     expect(
       tester
           .widget<LinearProgressIndicator>(
@@ -1185,7 +1194,7 @@ void main() {
       ),
     );
     await pumpQuranLoaded(tester);
-    await tester.tap(find.byKey(const Key('progress-dashboard-button')));
+    await openTool(tester, 'progress-dashboard-button');
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('mistakes-log-button')),
@@ -1220,7 +1229,7 @@ void main() {
     );
     await pumpQuranLoaded(tester);
 
-    await tester.tap(find.byKey(const Key('reader-settings')));
+    await openTool(tester, 'reader-settings');
     await tester.pumpAndSettle();
     final toggle = find.byKey(const Key('mistake-vibration-toggle'));
     await tester.ensureVisible(toggle);
@@ -1262,7 +1271,7 @@ void main() {
           .value,
       greaterThan(0),
     );
-    await tester.tap(find.byKey(const Key('reader-settings')));
+    await openTool(tester, 'reader-settings');
     await tester.pumpAndSettle();
     final resetPage = find.byKey(const Key('reset-current-page-progress'));
     await tester.ensureVisible(resetPage);
@@ -1299,7 +1308,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('page-jump-field')), '11');
     await tester.tap(find.byKey(const Key('page-jump-submit')));
     await tester.pumpAndSettle();
-    expect(find.text('صفحة 11'), findsOneWidget);
+    expect(find.text('ص 11'), findsOneWidget);
 
     await tester.tap(find.text('ابدأ التسميع'));
     await tester.pump(const Duration(milliseconds: 500));
@@ -1350,7 +1359,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('سورة البَقَرَة'), findsWidgets);
-    expect(find.text('صفحة 2'), findsOneWidget);
+    expect(find.text('ص 2'), findsOneWidget);
     expect(find.byKey(const Key('basmala-2-2')), findsOneWidget);
 
     await tester.tap(find.text('ابدأ التسميع'));
@@ -1364,7 +1373,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(audio.isRunning, isTrue);
     expect(find.text('إيقاف مؤقت'), findsOneWidget);
-    expect(find.text('صفحة 3'), findsOneWidget);
+    expect(find.text('ص 3'), findsOneWidget);
     expect(find.byKey(const Key('basmala-3-2')), findsNothing);
     expect(find.byKey(const Key('fixed-mushaf-lines-3')), findsOneWidget);
     expect(find.byKey(const Key('mushaf-line-3-2-0')), findsOneWidget);
@@ -1385,7 +1394,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('page-jump-field')), '11');
     await tester.tap(find.byKey(const Key('page-jump-submit')));
     await tester.pumpAndSettle();
-    expect(find.text('صفحة 11'), findsOneWidget);
+    expect(find.text('ص 11'), findsOneWidget);
     expect(audio.isRunning, isTrue);
     expect(find.text('إيقاف مؤقت'), findsOneWidget);
   });
@@ -1408,7 +1417,7 @@ void main() {
     await tester.tap(find.byKey(const Key('page-jump-submit')));
     await tester.pumpAndSettle();
 
-    expect(find.text('صفحة 604'), findsOneWidget);
+    expect(find.text('ص 604'), findsOneWidget);
     expect(find.byKey(const Key('mushaf-page-604')), findsOneWidget);
   });
 
@@ -1431,12 +1440,12 @@ void main() {
     }
 
     await jumpTo('85');
-    expect(find.text('صفحة 85'), findsOneWidget);
+    expect(find.text('ص 85'), findsOneWidget);
     expect(find.byKey(const Key('visible-word-4:44:1')), findsOneWidget);
     expect(find.byKey(const Key('mushaf-page-85-86')), findsNothing);
 
     await jumpTo('86');
-    expect(find.text('صفحة 86'), findsOneWidget);
+    expect(find.text('ص 86'), findsOneWidget);
     expect(find.byKey(const Key('visible-word-4:45:1')), findsOneWidget);
 
     await jumpTo('95');
@@ -1481,7 +1490,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('mushaf-boundary-3')), findsOneWidget);
 
-    expect(find.text('صفحة 5'), findsOneWidget);
+    expect(find.text('ص 5'), findsOneWidget);
     expect(find.textContaining('حزب 1'), findsOneWidget);
   });
 
@@ -1507,7 +1516,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('صفحة 604'), findsOneWidget);
+    expect(find.text('ص 604'), findsOneWidget);
     expect(find.byKey(const Key('basmala-604-112')), findsOneWidget);
     expect(find.byKey(const Key('basmala-604-113')), findsOneWidget);
     expect(find.byKey(const Key('basmala-604-114')), findsOneWidget);
@@ -1565,9 +1574,9 @@ void main() {
     );
     await pumpQuranLoaded(tester);
 
-    await tester.tap(find.byKey(const Key('reader-settings')));
+    await openTool(tester, 'reader-settings');
     await tester.pumpAndSettle();
-    expect(find.text('إعدادات القراءة'), findsOneWidget);
+    expect(find.text('الإعدادات'), findsOneWidget);
     expect(find.byKey(const Key('fixed-mushaf-layout-setting')), findsNothing);
     expect(find.byKey(const Key('font-increase')), findsNothing);
     expect(find.byKey(const Key('font-decrease')), findsNothing);
@@ -1672,7 +1681,7 @@ void main() {
         audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
     await pumpQuranLoaded(tester);
     expect(calls, isEmpty);
-    await tester.tap(find.byKey(const Key('reader-settings')));
+    await openTool(tester, 'reader-settings');
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
     final setting = find.byKey(const Key('recognition-diagnostics-setting'));
@@ -1700,7 +1709,7 @@ void main() {
     );
     await pumpQuranLoaded(tester);
 
-    await tester.tap(find.byKey(const Key('reader-settings')));
+    await openTool(tester, 'reader-settings');
     await tester.pumpAndSettle();
     final policySetting = find.byKey(const Key('privacy-policy-setting'));
     await tester.ensureVisible(policySetting);
@@ -1904,7 +1913,7 @@ void main() {
     );
     await pumpQuranLoaded(tester);
 
-    await tester.tap(find.byKey(const Key('reader-settings')));
+    await openTool(tester, 'reader-settings');
     await tester.pumpAndSettle();
     final creditsSetting = find.byKey(const Key('credits-setting'));
     await tester.ensureVisible(creditsSetting);
@@ -1922,5 +1931,176 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('open-source-licenses')), findsOneWidget);
     expect(find.byKey(const Key('open-credits-website')), findsOneWidget);
+  });
+
+  testWidgets('the Tools button gathers every feature in one sheet',
+      (tester) async {
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+
+    await tester.tap(find.byKey(const Key('reader-tools-button')));
+    await tester.pumpAndSettle();
+    for (final key in [
+      'tool-mini-test',
+      'tool-revision-plan',
+      'progress-dashboard-button',
+      'tool-mistakes',
+      'quran-search-setting',
+      'tool-listen',
+      'revision-reminders-setting',
+      'walkthrough-setting',
+      'reader-settings',
+    ]) {
+      expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+    }
+
+    // Comfortable reading switches on from the sheet itself.
+    await tester
+        .ensureVisible(find.byKey(const Key('tools-comfortable-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('tools-comfortable-toggle')));
+    await tester.pumpAndSettle();
+    expect(await SharedPreferencesAsync().getBool('reader.comfortable.v1'),
+        isTrue);
+    Navigator.of(tester.element(find.byKey(const Key('reader-tools-sheet'))))
+        .pop();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('comfortable-page-1')), findsOneWidget);
+  });
+
+  testWidgets('comfortable reading leaves a clear gap between lines',
+      (tester) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+      'reader.comfortable.v1': true,
+      'reader.font_scale.v1': 1.4,
+    });
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.pumpAndSettle();
+
+    final wrap =
+        tester.widget<Wrap>(find.byKey(const Key('page-word-wrap-1-1')));
+    final fontSize = 24 * 1.4;
+    expect(wrap.runSpacing,
+        comfortableReadingLineGap(fontSize, MushafScriptSetting.current));
+    expect(wrap.runSpacing, greaterThan(fontSize * .4),
+        reason: 'Lines of marked Quran text must not touch.');
+    expect(comfortableReadingLineGap(24, MushafScript.mashriqi),
+        greaterThan(comfortableReadingLineGap(24, MushafScript.maghribi)));
+  });
+
+  testWidgets('a saved mistake opens on its page, ringed, with next/previous',
+      (tester) async {
+    final progress = UserProgressSnapshot.empty
+        .recordMistake(
+          wordId: '1:1:3',
+          surahNumber: 1,
+          ayahNumber: 1,
+          wordPosition: 2,
+          pageNumber: 1,
+          wordDisplay: 'رَبِّ',
+          occurredAt: DateTime(2026, 11, 29, 21),
+        )
+        .recordMistake(
+          wordId: '2:6:9',
+          surahNumber: 2,
+          ayahNumber: 6,
+          wordPosition: 8,
+          pageNumber: 3,
+          wordDisplay: 'غِشَٰوَةٞ',
+          occurredAt: DateTime(2026, 11, 30, 18),
+        );
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+      'progress.revision_sessions.v1': progress.encode(),
+    });
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+
+    await openTool(tester, 'tool-mistakes');
+    expect(find.byKey(const Key('mistakes-history-list')), findsOneWidget);
+    // Two surahs: the list can be filtered by surah.
+    expect(find.byKey(const Key('mistakes-filter-2')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('mistake-2:6:9')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('mushaf-page-3')), findsOneWidget);
+    expect(find.byKey(const Key('focused-mistake-2:6:9')), findsOneWidget);
+    expect(find.byKey(const Key('mistake-walk-card')), findsOneWidget);
+    expect(find.text('الخطأ 2 من 2'), findsOneWidget);
+    expect(find.byKey(const Key('session-control')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('mistake-walk-previous')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mushaf-page-1')), findsOneWidget);
+    expect(find.byKey(const Key('focused-mistake-1:1:3')), findsOneWidget);
+    expect(find.text('الخطأ 1 من 2'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('mistake-walk-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mistake-walk-card')), findsNothing);
+    expect(find.byKey(const Key('focused-mistake-1:1:3')), findsNothing);
+    expect(find.byKey(const Key('session-control')), findsOneWidget);
+  });
+
+  testWidgets('history shows one line per sitting with its ayahs, not pages',
+      (tester) async {
+    final start = DateTime.now().subtract(const Duration(hours: 1));
+    RevisionSessionRecord page(int minutes, int pageNumber, String first,
+            String last, int ayahs) =>
+        RevisionSessionRecord(
+          id: '$pageNumber',
+          startedAt: start.add(Duration(minutes: minutes)),
+          durationSeconds: 240,
+          surahNumber: 2,
+          surahName: 'البقرة',
+          pageNumber: pageNumber,
+          kind: RevisionSessionKind.reading,
+          targetWords: 80,
+          acceptedWords: 80,
+          mistakeCount: pageNumber == 3 ? 1 : 0,
+          hintsUsed: 0,
+          completed: true,
+          ayahCount: ayahs,
+          firstAyah: first,
+          lastAyah: last,
+        );
+    final progress = UserProgressSnapshot.empty
+        .add(page(0, 2, '2:1', '2:4', 4))
+        .add(page(5, 3, '2:5', '2:15', 11));
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+      'progress.revision_sessions.v1': progress.encode(),
+    });
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+
+    await openTool(tester, 'progress-dashboard-button');
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('recent-progress-sessions')),
+      300,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('progress-dashboard-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final history = find.byKey(const Key('recent-progress-sessions'));
+    expect(find.descendant(of: history, matching: find.textContaining(' 1–15')),
+        findsOneWidget);
+    expect(
+        find.descendant(of: history, matching: find.textContaining('15 آية')),
+        findsOneWidget);
+    expect(find.descendant(of: history, matching: find.textContaining('صفحة')),
+        findsNothing);
+    expect(find.text('15'), findsWidgets, reason: 'Ayahs recited today');
   });
 }

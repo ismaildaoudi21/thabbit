@@ -14,10 +14,14 @@ class AyahDetailsScreen extends StatefulWidget {
       required this.quran,
       required this.surah,
       required this.ayah,
+      this.initialTab = 0,
       this.pageBuilder});
   final WarshQuranPack quran;
   final QuranSurah surah;
   final QuranAyah ayah;
+
+  /// 0 opens the tafsir, 1 the listening tab.
+  final int initialTab;
   final PlaybackPageBuilder? pageBuilder;
   @override
   State<AyahDetailsScreen> createState() => _AyahDetailsScreenState();
@@ -31,7 +35,7 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
   late int _selected = widget.ayah.number;
   late int _from = _selected;
   late int _to = _selected;
-  int _tab = 0;
+  late int _tab = widget.initialTab;
   bool _checking = true;
   bool _saved = false;
   bool _downloading = false;

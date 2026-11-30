@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +33,8 @@ import 'features/reader/quran_search_screen.dart';
 import 'features/reader/ayah_details_screen.dart';
 
 part 'features/reader/reader_tools.dart';
+part 'features/reader/reader_menus.dart';
+part 'features/progress/progress_screens.dart';
 
 const _brandName = 'ثَبِّتْ';
 const _brandLogoAsset = 'assets/branding/thabbit_app_icon.png';
@@ -41,9 +44,18 @@ const _darkModePreferenceKey = 'appearance.dark_mode.v1';
 const _mistakeVibrationChannel = MethodChannel('thabbit/device_feedback');
 const _externalLinksChannel = MethodChannel('thabbit/external_links');
 
+/// The font of the app's own text; Quran text keeps its mushaf fonts.
+const _interfaceFont = 'Tajawal';
+
 void main() {
   registerAyahResourceLicenses();
   registerMushafScriptLicenses();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(
+      const ['Tajawal font (interface text)'],
+      await rootBundle.loadString('assets/fonts/Tajawal-OFL.txt'),
+    );
+  });
   runApp(const HifdhApp());
 }
 
@@ -111,6 +123,7 @@ class _HifdhAppState extends State<HifdhApp> {
           surface: cream,
         ),
         scaffoldBackgroundColor: cream,
+        fontFamily: _interfaceFont,
         useMaterial3: true,
       ),
       darkTheme: ThemeData(
@@ -120,6 +133,7 @@ class _HifdhAppState extends State<HifdhApp> {
           surface: const Color(0xFF151A18),
         ),
         scaffoldBackgroundColor: const Color(0xFF101412),
+        fontFamily: _interfaceFont,
         useMaterial3: true,
       ),
       themeMode: _themeMode,
@@ -374,7 +388,8 @@ class _CreditsScreen extends StatelessWidget {
                     'أن المجمع اعتمد التطبيق أو راجعه. يعرض خيار الرسم '
                     'المشرقي النص نفسه بخط Amiri Quran (رخصة SIL Open '
                     'Font License 1.1) بعد تحويل الضبط المغاربي إلى '
-                    'المشرقي على الجهاز.',
+                    'المشرقي على الجهاز. وتُكتب نصوص الواجهة بخط Tajawal '
+                    'من Boutros International (رخصة SIL Open Font License 1.1).',
               ),
               const _PrivacySection(
                 title: 'الأحزاب والأثمان والتنقل',
@@ -507,7 +522,7 @@ class _PrivacySection extends StatelessWidget {
 }
 
 class _ThabbitLogo extends StatelessWidget {
-  const _ThabbitLogo({super.key, this.size = 36});
+  const _ThabbitLogo({this.size = 36});
 
   final double size;
 
@@ -617,6 +632,7 @@ class _MemorizationChallenge {
     required this.endLabel,
     required this.pageRanges,
     required this.targetWordCount,
+    required this.targetAyahCount,
     required this.promptPageIndex,
     required this.promptWordIndices,
     this.plan,
@@ -635,6 +651,7 @@ class _MemorizationChallenge {
   final String endLabel;
   final Map<int, ({int start, int end})> pageRanges;
   final int targetWordCount;
+  final int targetAyahCount;
   final int promptPageIndex;
   final List<int> promptWordIndices;
 
@@ -653,6 +670,9 @@ class _MiniTestRun {
 
   final MiniTestSetup setup;
   final List<MiniTestRound> rounds;
+
+  /// Saved with each round's session, so the history shows one test.
+  final String id = '${DateTime.now().microsecondsSinceEpoch}';
   final List<MiniTestRoundResult> results = [];
   int combo = 0;
   int bestCombo = 0;
@@ -747,6 +767,9 @@ class _RecitationScreenState extends State<RecitationScreen>
   int _lastProgressFrame = 0;
   bool _comfortableReading = false;
   double _readerScale = 1;
+  _MistakeWalk? _mistakeWalk;
+  String? _focusedWordId;
+  final GlobalKey _focusedWordKey = GlobalKey();
   final Map<String, List<_MushafSectionLayout>> _layoutCache = {};
   late final ReminderScheduler _reminders;
   String? _celebration;
@@ -1524,6 +1547,7 @@ class _RecitationScreenState extends State<RecitationScreen>
         ? _sessionAcceptedWordIds.length
         : _acceptedChallengeWords(challenge);
     final mistakes = _sessionMistakeKeys.length;
+    final ayahs = _sessionAyahs();
     final now = DateTime.now();
     final record = RevisionSessionRecord(
       id: '${now.microsecondsSinceEpoch}',
@@ -1542,6 +1566,10 @@ class _RecitationScreenState extends State<RecitationScreen>
       mistakeCount: mistakes,
       hintsUsed: _sessionHintsUsed,
       completed: completed,
+      ayahCount: ayahs.count,
+      firstAyah: ayahs.first,
+      lastAyah: ayahs.last,
+      miniTestId: challenge?.miniRound == null ? null : _miniTest?.id,
     );
     _activeSessionStartedAt = null;
     _sessionMistakeKeys = <String>{};
@@ -1563,25 +1591,72 @@ class _RecitationScreenState extends State<RecitationScreen>
     return record;
   }
 
+  /// The ayahs reached in the current session: how many were recited to
+  /// their last word, and the first and last ayah touched.
+  ({int count, String? first, String? last}) _sessionAyahs() {
+    final quran = _quran;
+    if (quran == null || _sessionAcceptedWordIds.isEmpty) {
+      return (count: 0, first: null, last: null);
+    }
+    final ayahs = <(int, int)>{};
+    for (final id in _sessionAcceptedWordIds) {
+      final parts = id.split(':');
+      if (parts.length < 2) continue;
+      final surah = int.tryParse(parts[0]);
+      final ayah = int.tryParse(parts[1]);
+      if (surah != null && ayah != null) ayahs.add((surah, ayah));
+    }
+    if (ayahs.isEmpty) return (count: 0, first: null, last: null);
+    final ordered = ayahs.toList()
+      ..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
+    var count = 0;
+    for (final (surahNumber, ayahNumber) in ordered) {
+      final ayah = _quranAyah(quran, surahNumber, ayahNumber);
+      if (ayah != null &&
+          ayah.words.isNotEmpty &&
+          _sessionAcceptedWordIds.contains(ayah.words.last.id)) {
+        count++;
+      }
+    }
+    return (
+      count: count,
+      first: '${ordered.first.$1}:${ordered.first.$2}',
+      last: '${ordered.last.$1}:${ordered.last.$2}',
+    );
+  }
+
   Future<void> _showProgressDashboard() async {
     final quran = _quran;
     if (quran == null) return;
     _markStreakBadgeSeen();
-    await showModalBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: .82,
-        child: _ProgressDashboard(
+    final walk = await Navigator.of(context).push<_MistakeWalk>(
+      MaterialPageRoute(
+        builder: (context) => _ProgressDashboard(
           progress: _userProgress,
           quran: quran,
+          pageAyahRange: _pageAyahRange,
           onResetSurah: _resetSurahRevision,
           onClearMistakes: _clearMistakes,
         ),
       ),
     );
+    if (walk != null && mounted) await _startMistakeWalk(walk);
+  }
+
+  /// The first and last ayah on mushaf page [pageNumber].
+  ({String first, String last})? _pageAyahRange(int pageNumber) {
+    final label = '$pageNumber';
+    for (final page in _pages) {
+      if (page.label != label) continue;
+      final firstSection = page.sections.first;
+      final lastSection = page.sections.last;
+      return (
+        first:
+            '${firstSection.surah.number}:${firstSection.ayahs.first.number}',
+        last: '${lastSection.surah.number}:${lastSection.ayahs.last.number}',
+      );
+    }
+    return null;
   }
 
   Future<UserProgressSnapshot> _resetSurahRevision(int surahNumber) async {
@@ -1775,6 +1850,7 @@ class _RecitationScreenState extends State<RecitationScreen>
       endLabel: endLabel,
       pageRanges: Map.unmodifiable(pageRanges),
       targetWordCount: targetWordCount,
+      targetAyahCount: endAyahId - startAyahId,
       promptPageIndex: firstPageIndex,
       promptWordIndices: List.unmodifiable(promptWordIndices),
     );
@@ -1966,7 +2042,7 @@ class _RecitationScreenState extends State<RecitationScreen>
 
   String _challengeBannerText(_MemorizationChallenge challenge) {
     final words =
-        '${_arabicNumber(_acceptedChallengeWords(challenge))}/${_arabicNumber(challenge.targetWordCount)} كلمة';
+        '${_arabicNumber(math.min(_sessionAyahs().count, challenge.targetAyahCount))}/${_arabicNumber(challenge.targetAyahCount)} آية';
     final run = _miniTest;
     final round = challenge.miniRound;
     if (round == null || run == null) {
@@ -2005,7 +2081,7 @@ class _RecitationScreenState extends State<RecitationScreen>
                 ),
               ),
               Text(
-                '${_arabicNumber(record.acceptedWords)} كلمة • ${_arabicNumber(record.mistakeCount)} مواضع أُعيدت • ${_arabicNumber(record.hintsUsed)} تلميحات',
+                '${_ayahCountLabel(record.ayahs)} • ${_arabicNumber(record.mistakeCount)} مواضع أُعيدت • ${_arabicNumber(record.hintsUsed)} تلميحات',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 8),
@@ -2716,290 +2792,286 @@ class _RecitationScreenState extends State<RecitationScreen>
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (modalContext) => StatefulBuilder(
         builder: (context, setModalState) {
+          final scheme = Theme.of(context).colorScheme;
+          void open(Future<void> Function() action) {
+            Navigator.pop(modalContext);
+            unawaited(action());
+          }
+
           return Directionality(
             textDirection: TextDirection.rtl,
-            child: SingleChildScrollView(
-              key: const Key('reader-settings-scroll'),
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const _ThabbitBrandTitle(logoSize: 40, fontSize: 22),
-                  const SizedBox(height: 4),
-                  Text(
-                    'إعدادات القراءة',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+            child: FractionallySizedBox(
+              heightFactor: .9,
+              child: SingleChildScrollView(
+                key: const Key('reader-settings-scroll'),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'الإعدادات',
+                      style: TextStyle(
+                        color: scheme.primary,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  ListTile(
-                    key: const Key('walkthrough-setting'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.help_outline_rounded),
-                    title: const Text('دليل استخدام التطبيق'),
-                    subtitle: const Text('شرح جميع الميزات وطريقة التسميع'),
-                    onTap: () {
-                      Navigator.pop(modalContext);
-                      unawaited(_showWalkthrough());
-                    },
-                  ),
-                  ListTile(
-                    key: const Key('revision-reminders-setting'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.notifications_active_outlined),
-                    title: const Text('تذكير المراجعة'),
-                    subtitle: const Text('اختر أوقات التذكير وأيامه'),
-                    onTap: () {
-                      Navigator.pop(modalContext);
-                      unawaited(_showReminderPlanner());
-                    },
-                  ),
-                  ListTile(
-                    key: const Key('recitation-start-setting'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.my_location_rounded),
-                    title: const Text('اختيار موضع بدء التسميع'),
-                    subtitle: const Text('من بداية الصفحة أو من آية تختارها'),
-                    onTap: () {
-                      Navigator.pop(modalContext);
-                      unawaited(_showRecitationStart());
-                    },
-                  ),
-                  SwitchListTile(
-                    key: const Key('comfortable-reading-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('قراءة مريحة مع التمرير'),
-                    subtitle: const Text('نفس نص ورش بحجم أكبر'),
-                    value: _comfortableReading,
-                    onChanged: (value) {
-                      setState(() => _comfortableReading = value);
-                      setModalState(() {});
-                      unawaited(_saveReaderAppearance());
-                    },
-                  ),
-                  if (_comfortableReading) ...[
-                    const Text('حجم خط القراءة'),
-                    Slider(
-                      key: const Key('reader-font-scale'),
-                      value: _readerScale,
-                      min: .85,
-                      max: 1.6,
-                      divisions: 15,
-                      label: '${(_readerScale * 100).round()}٪',
-                      onChanged: (value) {
-                        setState(() => _readerScale = value);
-                        setModalState(() {});
-                      },
-                      onChangeEnd: (_) => unawaited(_saveReaderAppearance()),
-                    ),
-                  ],
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    _SettingsSection(
+                      title: 'القراءة',
                       children: [
-                        const Text(
-                          'رسم المصحف',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 8),
-                        SegmentedButton<MushafScript>(
-                          key: const Key('mushaf-script-setting'),
-                          showSelectedIcon: false,
-                          segments: [
-                            for (final script in MushafScript.values)
-                              ButtonSegment(
-                                value: script,
-                                label: Text(script.arabicLabel),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'رسم المصحف',
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                          ],
-                          selected: {_script},
-                          onSelectionChanged: (selection) {
-                            unawaited(
-                              MushafScriptSetting.select(selection.first),
-                            );
+                              const SizedBox(height: 8),
+                              SegmentedButton<MushafScript>(
+                                key: const Key('mushaf-script-setting'),
+                                showSelectedIcon: false,
+                                segments: [
+                                  for (final script in MushafScript.values)
+                                    ButtonSegment(
+                                      value: script,
+                                      label: Text(script.arabicLabel),
+                                    ),
+                                ],
+                                selected: {_script},
+                                onSelectionChanged: (selection) {
+                                  unawaited(
+                                    MushafScriptSetting.select(selection.first),
+                                  );
+                                  setModalState(() {});
+                                },
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _script.description,
+                                key: const Key('mushaf-script-description'),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              if (_quran case final quran?)
+                                Container(
+                                  key: const Key('mushaf-script-preview'),
+                                  margin: const EdgeInsets.only(top: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerHigh,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Text(
+                                    _script.text(quran.basmalaWords
+                                        .map((word) => word.display)
+                                        .join(' ')),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontFamily: _script.fontFamily,
+                                      fontSize: 22 * _script.fontScale,
+                                      height: _script == MushafScript.mashriqi
+                                          ? 1.9
+                                          : 1.5,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        SwitchListTile(
+                          key: const Key('comfortable-reading-toggle'),
+                          title: const Text('قراءة مريحة'),
+                          subtitle: const Text(
+                            'نص أكبر مع التمرير، ومسافة بين الأسطر',
+                          ),
+                          value: _comfortableReading,
+                          onChanged: (value) {
+                            setState(() => _comfortableReading = value);
+                            setModalState(() {});
+                            unawaited(_saveReaderAppearance());
+                          },
+                        ),
+                        if (_comfortableReading)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                            child: Row(
+                              children: [
+                                const Text('أ', style: TextStyle(fontSize: 14)),
+                                Expanded(
+                                  child: Slider(
+                                    key: const Key('reader-font-scale'),
+                                    value: _readerScale,
+                                    min: .85,
+                                    max: 1.6,
+                                    divisions: 15,
+                                    label: '${(_readerScale * 100).round()}٪',
+                                    semanticFormatterCallback: (value) =>
+                                        'حجم الخط ${(value * 100).round()}٪',
+                                    onChanged: (value) {
+                                      setState(() => _readerScale = value);
+                                      setModalState(() {});
+                                    },
+                                    onChangeEnd: (_) =>
+                                        unawaited(_saveReaderAppearance()),
+                                  ),
+                                ),
+                                const Text('أ', style: TextStyle(fontSize: 22)),
+                              ],
+                            ),
+                          ),
+                        SwitchListTile(
+                          key: const Key('dark-mode-toggle'),
+                          title: const Text('الوضع الداكن'),
+                          secondary: Icon(
+                            widget.isDarkMode
+                                ? Icons.dark_mode_rounded
+                                : Icons.light_mode_rounded,
+                          ),
+                          value: widget.isDarkMode,
+                          onChanged: (enabled) {
+                            widget.onDarkModeChanged?.call(enabled);
                             setModalState(() {});
                           },
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _script.description,
-                          key: const Key('mushaf-script-description'),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+                      ],
+                    ),
+                    _SettingsSection(
+                      title: 'التسميع',
+                      children: [
+                        ListTile(
+                          key: const Key('recitation-start-setting'),
+                          leading: const Icon(Icons.my_location_rounded),
+                          title: const Text('موضع بدء التسميع'),
+                          subtitle:
+                              const Text('من بداية الصفحة أو من آية تختارها'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => open(_showRecitationStart),
                         ),
-                        if (_quran case final quran?)
-                          Container(
-                            key: const Key('mushaf-script-preview'),
-                            margin: const EdgeInsets.only(top: 10),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
+                        Column(
+                          children: [
+                            SwitchListTile(
+                              key: const Key('mistake-vibration-toggle'),
+                              title: const Text('الاهتزاز عند الخطأ'),
+                              subtitle: const Text(
+                                'يهتز الهاتف مرة واحدة بعد تأكيد عدم تطابق الكلمة',
+                              ),
+                              secondary: const Icon(Icons.vibration_rounded),
+                              value: _vibrateOnMistake,
+                              onChanged: (enabled) {
+                                unawaited(_setMistakeVibration(enabled));
+                                setModalState(() {});
+                              },
                             ),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(14),
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: 56,
+                                  bottom: 6,
+                                ),
+                                child: TextButton(
+                                  key: const Key('test-mistake-vibration'),
+                                  onPressed: _vibrateForMistake,
+                                  child: const Text('جرّب الاهتزاز'),
+                                ),
+                              ),
                             ),
-                            child: Text(
-                              _script.text(quran.basmalaWords
-                                  .map((word) => word.display)
-                                  .join(' ')),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: _script.fontFamily,
-                                fontSize: 22 * _script.fontScale,
-                                height: _script == MushafScript.mashriqi
-                                    ? 1.9
-                                    : 1.5,
+                          ],
+                        ),
+                      ],
+                    ),
+                    _SettingsSection(
+                      title: 'بياناتي',
+                      children: [
+                        ListTile(
+                          key: const Key('reset-current-page-progress'),
+                          leading: const Icon(Icons.restart_alt_rounded),
+                          title: const Text('إعادة تقدم الصفحة الحالية'),
+                          subtitle: const Text('لا يحذف تقدم بقية السورة'),
+                          onTap: _busy
+                              ? null
+                              : () => open(_confirmResetCurrentPageRevision),
+                        ),
+                        ListTile(
+                          key: const Key('bulk-reset-setting'),
+                          leading: const Icon(Icons.layers_clear_outlined),
+                          title: const Text('إعادة تقدم صفحات أو سور أو أحزاب'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => open(_showBulkReset),
+                        ),
+                        ListTile(
+                          key: const Key('reset-session-setting'),
+                          leading: const Icon(Icons.refresh_rounded),
+                          title: const Text('إعادة جلسة التسميع'),
+                          subtitle: const Text('دون حذف التقدم المحفوظ'),
+                          onTap: _busy ? null : () => open(_reset),
+                        ),
+                      ],
+                    ),
+                    _SettingsSection(
+                      title: 'حول',
+                      children: [
+                        ListTile(
+                          key: const Key('privacy-policy-setting'),
+                          leading: const Icon(Icons.privacy_tip_outlined),
+                          title: const Text('سياسة الخصوصية'),
+                          subtitle: const Text(
+                            'كيفية استخدام الميكروفون وحفظ التقدم والأخطاء',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => open(
+                            () => Navigator.of(this.context).push<void>(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const _PrivacyPolicyScreen(),
                               ),
                             ),
                           ),
+                        ),
+                        ListTile(
+                          key: const Key('credits-setting'),
+                          leading: const Icon(Icons.info_outline_rounded),
+                          title: const Text('حول ثَبِّتْ والمصادر'),
+                          subtitle: const Text(
+                            'مصادر النص والخط والنموذج والشكر والتراخيص',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => open(
+                            () => Navigator.of(this.context).push<void>(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const _CreditsScreen(),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (Theme.of(context).platform ==
+                            TargetPlatform.android)
+                          ListTile(
+                            key: const Key('recognition-diagnostics-setting'),
+                            leading: const Icon(Icons.bug_report_outlined),
+                            title: const Text('معلومات التشخيص'),
+                            subtitle: const Text(
+                              'للمساعدة عند تعذّر التسميع أو إغلاق التطبيق',
+                            ),
+                            onTap: () => open(_showRecognitionDiagnostics),
+                          ),
                       ],
                     ),
-                  ),
-                  SwitchListTile(
-                    key: const Key('dark-mode-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('الوضع الداكن'),
-                    secondary: Icon(
-                      widget.isDarkMode
-                          ? Icons.dark_mode_rounded
-                          : Icons.light_mode_rounded,
-                    ),
-                    value: widget.isDarkMode,
-                    onChanged: (enabled) {
-                      widget.onDarkModeChanged?.call(enabled);
-                      setModalState(() {});
-                    },
-                  ),
-                  SwitchListTile(
-                    key: const Key('mistake-vibration-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('الاهتزاز عند الخطأ'),
-                    subtitle: const Text(
-                      'يهتز الهاتف مرة واحدة بعد تأكيد عدم تطابق الكلمة',
-                    ),
-                    secondary: const Icon(Icons.vibration_rounded),
-                    value: _vibrateOnMistake,
-                    onChanged: (enabled) {
-                      unawaited(_setMistakeVibration(enabled));
-                      setModalState(() {});
-                    },
-                  ),
-                  TextButton.icon(
-                    key: const Key('test-mistake-vibration'),
-                    onPressed: _vibrateForMistake,
-                    icon: const Icon(Icons.vibration_rounded),
-                    label: const Text('تجربة تنبيه الاهتزاز'),
-                  ),
-                  ListTile(
-                    key: const Key('bulk-reset-setting'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.restart_alt_rounded),
-                    title: const Text('إعادة تقدم مجموعة صفحات أو أحزاب'),
-                    onTap: () {
-                      Navigator.pop(modalContext);
-                      unawaited(_showBulkReset());
-                    },
-                  ),
-                  ListTile(
-                    key: const Key('quran-search-setting'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.search_rounded),
-                    title: const Text('البحث عن آية بالكتابة'),
-                    onTap: () {
-                      Navigator.pop(modalContext);
-                      unawaited(_showQuranSearch());
-                    },
-                  ),
-                  ListTile(
-                    key: const Key('privacy-policy-setting'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.privacy_tip_outlined),
-                    title: const Text('سياسة الخصوصية'),
-                    subtitle: const Text(
-                      'كيفية استخدام الميكروفون وحفظ التقدم والأخطاء',
-                    ),
-                    onTap: () {
-                      Navigator.pop(modalContext);
-                      unawaited(
-                        Navigator.of(this.context).push<void>(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const _PrivacyPolicyScreen(),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  ListTile(
-                    key: const Key('credits-setting'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.info_outline_rounded),
-                    title: const Text('حول ثَبِّتْ والمصادر'),
-                    subtitle: const Text(
-                      'مصادر النص والخط والنموذج والشكر والتراخيص',
-                    ),
-                    onTap: () {
-                      Navigator.pop(modalContext);
-                      unawaited(
-                        Navigator.of(this.context).push<void>(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const _CreditsScreen(),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  if (Theme.of(context).platform == TargetPlatform.android)
-                    ListTile(
-                      key: const Key('recognition-diagnostics-setting'),
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.bug_report_outlined),
-                      title: const Text('معلومات التشخيص'),
-                      subtitle: const Text(
-                          'للمساعدة عند تعذّر التسميع أو إغلاق التطبيق'),
-                      onTap: () {
-                        Navigator.pop(modalContext);
-                        unawaited(_showRecognitionDiagnostics());
-                      },
-                    ),
-                  const Divider(),
-                  ListTile(
-                    key: const Key('reset-current-page-progress'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.restart_alt_rounded),
-                    title: const Text('إعادة تقدم الصفحة الحالية'),
-                    subtitle: const Text('لا يحذف تقدم بقية السورة'),
-                    onTap: _busy
-                        ? null
-                        : () {
-                            Navigator.pop(modalContext);
-                            unawaited(_confirmResetCurrentPageRevision());
-                          },
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.refresh_rounded),
-                    title: const Text('إعادة جلسة التسميع دون حذف التقدم'),
-                    onTap: _busy
-                        ? null
-                        : () {
-                            Navigator.pop(modalContext);
-                            unawaited(_reset());
-                          },
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
@@ -3325,29 +3397,35 @@ class _RecitationScreenState extends State<RecitationScreen>
           final hizbBoundary = word.position == 0
               ? _hizbBoundariesByAyah['${word.surah}:${word.ayah}']
               : null;
+          final focused = !isPlayback && word.id == _focusedWordId;
           return GestureDetector(
             key: Key('open-ayah-${word.id}'),
             behavior: HitTestBehavior.opaque,
             onTap: isPlayback ? null : () => _showAyahDetails(word),
-            child: _WordChip(
-              word: word,
-              script: _script,
-              active: isActive && index == _current,
-              passed: isActive && _acceptedWordIndices.contains(index),
-              error: isActive && _errorWordIndices.contains(index),
-              hidden: !isPlayback &&
-                  _hideVerses &&
-                  promptOrdinal == null &&
-                  (!isActive ||
-                      (!_acceptedWordIndices.contains(index) &&
-                          !manuallyRevealed)),
-              showAyah: showAyah,
-              fontSize: fontSize,
-              challengePromptOrdinal: promptOrdinal,
-              hizbBoundary: hizbBoundary,
-              listening:
-                  listeningAyahs?.contains('${word.surah}:${word.ayah}') ??
-                      false,
+            child: KeyedSubtree(
+              key: focused ? _focusedWordKey : null,
+              child: _WordChip(
+                word: word,
+                script: _script,
+                active: isActive && index == _current,
+                passed: isActive && _acceptedWordIndices.contains(index),
+                error: isActive && _errorWordIndices.contains(index),
+                focused: focused,
+                hidden: !isPlayback &&
+                    !focused &&
+                    _hideVerses &&
+                    promptOrdinal == null &&
+                    (!isActive ||
+                        (!_acceptedWordIndices.contains(index) &&
+                            !manuallyRevealed)),
+                showAyah: showAyah,
+                fontSize: fontSize,
+                challengePromptOrdinal: promptOrdinal,
+                hizbBoundary: hizbBoundary,
+                listening:
+                    listeningAyahs?.contains('${word.surah}:${word.ayah}') ??
+                        false,
+              ),
             ),
           );
         }
@@ -3487,11 +3565,19 @@ class _RecitationScreenState extends State<RecitationScreen>
             }
           }
         } else if (usesOpeningPageLayout) {
+          // Comfortable reading: a clear gap between lines, growing with the
+          // font size, so the marks of one line never touch the next.
+          final lineGap = comfortableReadingLineGap(fontSize, _script);
           for (final section in page.sections) {
             if (section.ayahs.first.number == 1) {
-              openingSections.add(surahHeading(section));
+              openingSections
+                ..add(SizedBox(height: lineGap * .5))
+                ..add(surahHeading(section))
+                ..add(SizedBox(height: lineGap * .6));
               if (section.surah.hasBasmala) {
-                openingSections.add(basmala(section));
+                openingSections
+                  ..add(basmala(section))
+                  ..add(SizedBox(height: lineGap * .6));
               }
             }
             openingSections.add(
@@ -3500,8 +3586,8 @@ class _RecitationScreenState extends State<RecitationScreen>
                   'page-word-wrap-${page.label}-${section.surah.number}',
                 ),
                 alignment: WrapAlignment.center,
-                spacing: 2,
-                runSpacing: 2,
+                spacing: fontSize * .16,
+                runSpacing: lineGap,
                 children: [
                   for (var localIndex = 0;
                       localIndex < section.words.length;
@@ -3520,7 +3606,9 @@ class _RecitationScreenState extends State<RecitationScreen>
         );
         final pageBody = comfortableReading
             ? SingleChildScrollView(
-                key: Key('comfortable-page-${page.label}'), child: openingBody)
+                key: Key('comfortable-page-${page.label}'),
+                padding: EdgeInsets.only(bottom: fontSize),
+                child: openingBody)
             : isOpeningPage
                 ? Center(
                     child: FittedBox(
@@ -3656,107 +3744,162 @@ class _RecitationScreenState extends State<RecitationScreen>
               children: [
                 Container(
                   key: const Key('reader-header'),
-                  height: 52,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  height: 58,
+                  padding: const EdgeInsetsDirectional.only(start: 2, end: 8),
                   decoration: BoxDecoration(
                     color: surface,
                     border: Border(bottom: BorderSide(color: border)),
                   ),
-                  child: Row(
-                    children: [
-                      const Padding(
-                        padding: EdgeInsetsDirectional.only(start: 4, end: 2),
-                        child: _ThabbitLogo(
-                          key: Key('reader-brand-logo'),
-                          size: 32,
-                        ),
-                      ),
-                      IconButton(
-                        key: const Key('reader-settings'),
-                        tooltip: 'إعدادات القراءة',
-                        onPressed: _showReaderSettings,
-                        icon: const Icon(Icons.settings_outlined),
-                        color: muted,
-                      ),
-                      IconButton(
-                        key: const Key('progress-dashboard-button'),
-                        tooltip: 'تقدمي',
-                        onPressed: _showProgressDashboard,
-                        icon: Badge(
-                          key: const Key('streak-badge'),
-                          isLabelVisible: _unseenStreak != null,
-                          backgroundColor: const Color(0xFFE0782E),
-                          label: Text('${_unseenStreak ?? ''}'),
-                          child: const Icon(Icons.insights_outlined),
-                        ),
-                        color: muted,
-                      ),
-                      Expanded(
-                        child: TextButton.icon(
-                          key: const Key('surah-selector'),
-                          onPressed: surah == null ? null : _showSurahPicker,
-                          iconAlignment: IconAlignment.end,
-                          icon: const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 18,
-                          ),
-                          label: Text(
-                            surah == null
-                                ? 'جارٍ تحميل القرآن…'
-                                : 'سورة ${surah.nameArabic}',
-                            overflow: TextOverflow.ellipsis,
-                            textDirection: TextDirection.rtl,
-                          ),
-                          style: TextButton.styleFrom(
-                            foregroundColor: primary,
-                            textStyle: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 96,
-                        child: TextButton(
-                          key: const Key('page-navigation-button'),
-                          onPressed: page == null || _navigation == null
-                              ? null
-                              : _showMushafNavigation,
-                          style: TextButton.styleFrom(
-                            foregroundColor: muted,
-                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                            minimumSize: const Size(0, 46),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                page == null
-                                    ? '—'
-                                    : 'صفحة ${_arabicNumberText(page.label)}',
-                                key: const Key('page-label'),
-                                textAlign: TextAlign.center,
-                                textDirection: TextDirection.rtl,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final compact = constraints.maxWidth < 340;
+                      final unseenStreak = _unseenStreak;
+                      final toolsIcon = Badge(
+                        key: const Key('streak-badge'),
+                        isLabelVisible: unseenStreak != null,
+                        backgroundColor: const Color(0xFFB8551A),
+                        textColor: Colors.white,
+                        label: Text('${unseenStreak ?? ''}'),
+                        child: const Icon(Icons.grid_view_rounded, size: 20),
+                      );
+                      return Directionality(
+                        textDirection: TextDirection.rtl,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: TextButton(
+                                  key: const Key('surah-selector'),
+                                  onPressed:
+                                      surah == null ? null : _showSurahPicker,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: primary,
+                                    minimumSize: const Size(0, 44),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6),
+                                    textStyle: const TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  // A long name on a narrow phone shrinks a
+                                  // little instead of pushing the buttons out.
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          surah == null
+                                              ? 'جارٍ التحميل…'
+                                              : surah.nameArabic,
+                                          maxLines: 1,
+                                          textDirection: TextDirection.rtl,
+                                          semanticsLabel: surah == null
+                                              ? null
+                                              : 'سورة ${surah.nameArabic}، اختر سورة',
+                                        ),
+                                        const SizedBox(width: 2),
+                                        const Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                          size: 20,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
-                              if (hizbPosition != null)
-                                Text(
-                                  'حزب ${_arabicNumber(hizbPosition.hizb)} • ${_hizbPositionShortLabel(hizbPosition.positionInHizb)}',
-                                  key: const Key('hizb-position-label'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textDirection: TextDirection.rtl,
-                                  style: const TextStyle(fontSize: 7.5),
+                            ),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: constraints.maxWidth * .5,
+                              ),
+                              child: OutlinedButton(
+                                key: const Key('page-navigation-button'),
+                                onPressed: page == null || _navigation == null
+                                    ? null
+                                    : _showMushafNavigation,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: isDark
+                                      ? Colors.white
+                                      : const Color(0xFF151515),
+                                  backgroundColor: pageSurface,
+                                  side: BorderSide(color: border),
+                                  minimumSize: const Size(0, 38),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 11),
+                                  shape: const StadiumBorder(),
                                 ),
-                            ],
-                          ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      page == null
+                                          ? '—'
+                                          : 'ص ${_arabicNumberText(page.label)}',
+                                      key: const Key('page-label'),
+                                      textDirection: TextDirection.rtl,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    if (hizbPosition != null) ...[
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          'الحزب ${_arabicNumber(hizbPosition.hizb)} · ${_hizbPositionShortLabel(hizbPosition.positionInHizb)}',
+                                          key: const Key('hizb-position-label'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textDirection: TextDirection.rtl,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: muted,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            compact
+                                ? IconButton.filled(
+                                    key: const Key('reader-tools-button'),
+                                    tooltip: 'الأدوات',
+                                    onPressed: _showToolsSheet,
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: primary,
+                                      foregroundColor: primaryForeground,
+                                    ),
+                                    icon: toolsIcon,
+                                  )
+                                : FilledButton.icon(
+                                    key: const Key('reader-tools-button'),
+                                    onPressed: _showToolsSheet,
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: primary,
+                                      foregroundColor: primaryForeground,
+                                      minimumSize: const Size(0, 40),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      textStyle: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    icon: toolsIcon,
+                                    label: const Text('الأدوات'),
+                                  ),
+                          ],
                         ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
                 ),
                 Expanded(
@@ -3847,109 +3990,89 @@ class _RecitationScreenState extends State<RecitationScreen>
                     color: surface,
                     border: Border(top: BorderSide(color: border)),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          key: const Key('page-progress'),
-                          value: progress,
-                          minHeight: 2,
-                          backgroundColor:
-                              isDark ? const Color(0xFF2B322F) : border,
-                          color: primary,
+                  child: Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            key: const Key('page-progress'),
+                            value: progress,
+                            minHeight: 2,
+                            backgroundColor:
+                                isDark ? const Color(0xFF2B322F) : border,
+                            color: primary,
+                          ),
                         ),
-                      ),
-                      if (challenge != null) ...[
-                        const SizedBox(height: 3),
-                        Row(
-                          key: const Key('active-challenge-banner'),
-                          children: [
-                            IconButton(
-                              key: const Key('cancel-memorization-challenge'),
-                              tooltip: 'إنهاء التحدي',
-                              onPressed: _cancelMemorizationChallenge,
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 17,
-                              icon: const Icon(Icons.close_rounded),
-                            ),
-                            if (_miniTest case final run?
-                                when challenge.miniRound != null)
-                              _MiniRoundDots(
-                                total: run.rounds.length,
-                                results: run.results,
-                                size: 13,
+                        if (challenge != null) ...[
+                          const SizedBox(height: 3),
+                          Row(
+                            key: const Key('active-challenge-banner'),
+                            children: [
+                              IconButton(
+                                key: const Key('cancel-memorization-challenge'),
+                                tooltip: 'إنهاء التحدي',
+                                onPressed: _cancelMemorizationChallenge,
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 17,
+                                icon: const Icon(Icons.close_rounded),
                               ),
-                            Expanded(
-                              child: Text(
-                                _challengeBannerText(challenge),
-                                textAlign: TextAlign.center,
-                                textDirection: TextDirection.rtl,
-                                style: TextStyle(
-                                  color: primary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
+                              if (_miniTest case final run?
+                                  when challenge.miniRound != null)
+                                _MiniRoundDots(
+                                  total: run.rounds.length,
+                                  results: run.results,
+                                  size: 13,
+                                ),
+                              Expanded(
+                                child: Text(
+                                  _challengeBannerText(challenge),
+                                  textAlign: TextAlign.center,
+                                  textDirection: TextDirection.rtl,
+                                  style: TextStyle(
+                                    color: primary,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 5),
+                        ValueListenableBuilder<double>(
+                          valueListenable: _microphoneLevel,
+                          builder: (context, level, _) => _MicrophoneStatusCard(
+                            isListening: _state == SessionState.listening,
+                            isRecognizing: _inferenceBusy,
+                            level: level,
+                            capturedFrames: _capturedFrames,
+                            error: _captureError,
+                            transcript: _lastTranscript,
+                            inferenceTime: _lastInferenceTime,
+                            hasRecitationMistake: _errorWordIndices.isNotEmpty,
+                          ),
                         ),
-                      ],
-                      const SizedBox(height: 5),
-                      ValueListenableBuilder<double>(
-                        valueListenable: _microphoneLevel,
-                        builder: (context, level, _) => _MicrophoneStatusCard(
-                          isListening: _state == SessionState.listening,
-                          isRecognizing: _inferenceBusy,
-                          level: level,
-                          capturedFrames: _capturedFrames,
-                          error: _captureError,
-                          transcript: _lastTranscript,
-                          inferenceTime: _lastInferenceTime,
-                          hasRecitationMistake: _errorWordIndices.isNotEmpty,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      if (_hideVerses &&
-                          challenge?.difficulty !=
-                              MemorizationDifficulty.difficult) ...[
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                key: const Key('reveal-target-word'),
-                                onPressed: _words.isEmpty || _busy
-                                    ? null
-                                    : () => setState(() {
-                                          _sessionHintsUsed++;
-                                          _revealTargetWord = true;
-                                          _revealTargetAyah = false;
-                                        }),
-                                icon: const Icon(Icons.text_fields_rounded),
-                                label: const Text('إظهار الكلمة'),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: primary,
-                                  side: BorderSide(color: border),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                              ),
-                            ),
-                            if (challenge?.difficulty !=
-                                MemorizationDifficulty.medium) ...[
-                              const SizedBox(width: 7),
+                        const SizedBox(height: 5),
+                        if (_hideVerses &&
+                            challenge?.difficulty !=
+                                MemorizationDifficulty.difficult) ...[
+                          Row(
+                            children: [
                               Expanded(
                                 child: OutlinedButton.icon(
-                                  key: const Key('reveal-target-ayah'),
+                                  key: const Key('reveal-target-word'),
                                   onPressed: _words.isEmpty || _busy
                                       ? null
                                       : () => setState(() {
                                             _sessionHintsUsed++;
-                                            _revealTargetWord = false;
-                                            _revealTargetAyah = true;
+                                            _revealTargetWord = true;
+                                            _revealTargetAyah = false;
                                           }),
-                                  icon: const Icon(Icons.menu_book_rounded),
-                                  label: const Text('إظهار الآية'),
+                                  icon: const Icon(Icons.text_fields_rounded),
+                                  label: const Text('إظهار الكلمة'),
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: primary,
                                     side: BorderSide(color: border),
@@ -3957,99 +4080,183 @@ class _RecitationScreenState extends State<RecitationScreen>
                                   ),
                                 ),
                               ),
+                              if (challenge?.difficulty !=
+                                  MemorizationDifficulty.medium) ...[
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    key: const Key('reveal-target-ayah'),
+                                    onPressed: _words.isEmpty || _busy
+                                        ? null
+                                        : () => setState(() {
+                                              _sessionHintsUsed++;
+                                              _revealTargetWord = false;
+                                              _revealTargetAyah = true;
+                                            }),
+                                    icon: const Icon(Icons.menu_book_rounded),
+                                    label: const Text('إظهار الآية'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: primary,
+                                      side: BorderSide(color: border),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
-                        ),
-                        const SizedBox(height: 5),
-                      ],
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: 48,
-                            height: 48,
-                            child: IconButton.filledTonal(
-                              key: const Key('memorization-challenge-button'),
-                              tooltip: 'اختبار الحفظ',
-                              onPressed: _words.isEmpty || _busy
-                                  ? null
-                                  : _startMemorizationChallenge,
-                              icon: const Icon(Icons.track_changes_rounded),
-                              color: primary,
-                            ),
                           ),
-                          const SizedBox(width: 7),
-                          SizedBox(
-                            height: 48,
-                            child: OutlinedButton.icon(
-                              key: const Key('hide-verses-toggle'),
-                              onPressed: _busy
-                                  ? null
-                                  : () => setState(
-                                        () {
-                                          _hideVerses = !_hideVerses;
-                                          _revealTargetWord = false;
-                                          _revealTargetAyah = false;
-                                        },
-                                      ),
-                              icon: Icon(
-                                _hideVerses
-                                    ? Icons.visibility_rounded
-                                    : Icons.visibility_off_rounded,
-                                size: 19,
-                              ),
-                              label: Text(
-                                _hideVerses ? 'إظهار' : 'إخفاء',
-                                textDirection: TextDirection.rtl,
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: primary,
-                                side: BorderSide(color: border),
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 14),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(24),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: SizedBox(
-                              height: 48,
-                              child: FilledButton.icon(
-                                key: const Key('session-control'),
-                                onPressed: _words.isEmpty || _busy
-                                    ? null
-                                    : _toggleSession,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: primary,
-                                  foregroundColor: primaryForeground,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(24),
-                                  ),
-                                ),
-                                icon: Icon(
-                                  _state == SessionState.listening
-                                      ? Icons.pause_rounded
-                                      : Icons.mic_rounded,
-                                ),
-                                label: Text(
-                                  _state == SessionState.listening
-                                      ? 'إيقاف مؤقت'
-                                      : _state == SessionState.paused
-                                          ? 'متابعة التسميع'
-                                          : 'ابدأ التسميع',
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                          const SizedBox(height: 5),
                         ],
-                      ),
-                    ],
+                        if (_mistakeWalk case final walk?)
+                          _MistakeWalkCard(
+                            key: const Key('mistake-walk-card'),
+                            walk: walk,
+                            surahName: _quran == null
+                                ? ''
+                                : _quran!.surahs[walk.current.surahNumber - 1]
+                                    .nameArabic,
+                            onPrevious: walk.index == 0
+                                ? null
+                                : () =>
+                                    unawaited(_showMistakeAt(walk.index - 1)),
+                            onNext: walk.index >= walk.mistakes.length - 1
+                                ? null
+                                : () =>
+                                    unawaited(_showMistakeAt(walk.index + 1)),
+                            onRecite: _busy
+                                ? null
+                                : () => unawaited(_reciteFromMistake()),
+                            onClose: _endMistakeWalk,
+                          )
+                        else
+                          LayoutBuilder(
+                            builder: (context, box) => Row(
+                              children: [
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: box.maxWidth * .28,
+                                    minHeight: 48,
+                                    maxHeight: 48,
+                                  ),
+                                  child: OutlinedButton.icon(
+                                    key: const Key('hide-verses-toggle'),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => setState(
+                                              () {
+                                                _hideVerses = !_hideVerses;
+                                                _revealTargetWord = false;
+                                                _revealTargetAyah = false;
+                                              },
+                                            ),
+                                    icon: Icon(
+                                      _hideVerses
+                                          ? Icons.visibility_rounded
+                                          : Icons.visibility_off_rounded,
+                                      size: 19,
+                                    ),
+                                    label: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        _hideVerses ? 'إظهار' : 'إخفاء',
+                                        textDirection: TextDirection.rtl,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: primary,
+                                      backgroundColor: pageSurface,
+                                      side: BorderSide(color: border),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      textStyle: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                      shape: const StadiumBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: SizedBox(
+                                    height: 48,
+                                    child: FilledButton.icon(
+                                      key: const Key('session-control'),
+                                      onPressed: _words.isEmpty || _busy
+                                          ? null
+                                          : _toggleSession,
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: primary,
+                                        foregroundColor: primaryForeground,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        shape: const StadiumBorder(),
+                                      ),
+                                      icon: Icon(
+                                        _state == SessionState.listening
+                                            ? Icons.pause_rounded
+                                            : Icons.mic_rounded,
+                                      ),
+                                      label: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          _state == SessionState.listening
+                                              ? 'إيقاف مؤقت'
+                                              : _state == SessionState.paused
+                                                  ? 'متابعة التسميع'
+                                                  : 'ابدأ التسميع',
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: box.maxWidth * .28,
+                                    minHeight: 48,
+                                    maxHeight: 48,
+                                  ),
+                                  child: OutlinedButton.icon(
+                                    key: const Key(
+                                        'memorization-challenge-button'),
+                                    onPressed: _words.isEmpty || _busy
+                                        ? null
+                                        : _startMemorizationChallenge,
+                                    icon: const Icon(
+                                      Icons.track_changes_rounded,
+                                      size: 19,
+                                    ),
+                                    label: const FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text('اختبار'),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: primary,
+                                      backgroundColor: pageSurface,
+                                      side: BorderSide(color: border),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      textStyle: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                      shape: const StadiumBorder(),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -4062,6 +4269,28 @@ class _RecitationScreenState extends State<RecitationScreen>
 }
 
 String _arabicNumber(int value) => _arabicNumberText('$value');
+
+/// The ayah [ayahNumber] of surah [surahNumber], or null if there is none.
+QuranAyah? _quranAyah(WarshQuranPack quran, int surahNumber, int ayahNumber) {
+  if (surahNumber < 1 || surahNumber > quran.surahs.length) return null;
+  final ayahs = quran.surahs[surahNumber - 1].ayahs;
+  if (ayahNumber >= 1 &&
+      ayahNumber <= ayahs.length &&
+      ayahs[ayahNumber - 1].number == ayahNumber) {
+    return ayahs[ayahNumber - 1];
+  }
+  for (final ayah in ayahs) {
+    if (ayah.number == ayahNumber) return ayah;
+  }
+  return null;
+}
+
+/// The gap between lines in comfortable reading. It grows with the font
+/// size, and Amiri Quran, which stacks its marks higher and lower than the
+/// KFGQPC Warsh font, gets more.
+@visibleForTesting
+double comfortableReadingLineGap(double fontSize, MushafScript script) =>
+    fontSize * (script == MushafScript.mashriqi ? .7 : .5);
 
 String _hizbPositionLabel(int position) => switch (position) {
       0 => 'بداية الحزب',
@@ -4498,641 +4727,6 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
   }
 }
 
-class _ProgressDashboard extends StatefulWidget {
-  const _ProgressDashboard({
-    required this.progress,
-    required this.quran,
-    required this.onResetSurah,
-    required this.onClearMistakes,
-  });
-
-  final UserProgressSnapshot progress;
-  final WarshQuranPack quran;
-  final Future<UserProgressSnapshot> Function(int surahNumber) onResetSurah;
-  final Future<UserProgressSnapshot> Function() onClearMistakes;
-
-  @override
-  State<_ProgressDashboard> createState() => _ProgressDashboardState();
-}
-
-class _ProgressDashboardState extends State<_ProgressDashboard> {
-  late UserProgressSnapshot _progress = widget.progress;
-
-  UserProgressSnapshot get progress => _progress;
-  WarshQuranPack get quran => widget.quran;
-  Future<UserProgressSnapshot> Function(int surahNumber) get onResetSurah =>
-      widget.onResetSurah;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final activity = progress.lastSevenDays();
-    final maxActivity = math.max(
-      1,
-      activity.fold<int>(
-          0, (largest, value) => value > largest ? value : largest),
-    );
-    final minutes = (progress.totalSeconds / 60).round();
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: ListView(
-          key: const Key('progress-dashboard-list'),
-          children: [
-            const Center(
-              child: _ThabbitBrandTitle(logoSize: 40, fontSize: 22),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'تقدمي',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'كل البيانات محفوظة على هذا الجهاز فقط.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontSize: 11,
-              ),
-            ),
-            const SizedBox(height: 14),
-            StreakCard(streak: streakSummary(progress)),
-            const SizedBox(height: 12),
-            DailyChallengesCard(challenges: dailyChallengesFor(progress)),
-            const SizedBox(height: 12),
-            if (progress.activePlan case final plan?) ...[
-              Card(
-                key: const Key('active-revision-plan-card'),
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.route_outlined),
-                  title: Text(
-                    'من الحزب ${_arabicNumber(plan.startHizb)} إلى ${_arabicNumber(plan.endHizb)}',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    'اختبار ثمن • ${plan.difficulty.arabicLabel} • هدف اليوم ${_arabicNumber(progress.completedToday())}/${_arabicNumber(plan.dailySessions)}',
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            Card(
-              key: const Key('surah-revision-progress-button'),
-              margin: const EdgeInsets.only(bottom: 12),
-              child: ListTile(
-                leading: const Icon(Icons.auto_stories_outlined),
-                title: const Text(
-                  'تقدم مراجعة السور',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(
-                  'تابع نسبة ما راجعته في كل سورة • ${_arabicNumber(progress.revisedWordIds.length)}/${_arabicNumber(quran.wordCount)} كلمة',
-                ),
-                trailing: const Icon(Icons.chevron_left_rounded),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (context) => _SurahRevisionProgressPage(
-                      quran: quran,
-                      progress: progress,
-                      onResetSurah: onResetSurah,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final width = (constraints.maxWidth - 10) / 2;
-                return Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    _ProgressMetric(
-                      width: width,
-                      icon: Icons.local_fire_department_outlined,
-                      value: _arabicNumber(progress.streak()),
-                      label: 'أيام متتالية',
-                    ),
-                    _ProgressMetric(
-                      width: width,
-                      icon: Icons.timer_outlined,
-                      value: _arabicNumber(minutes),
-                      label: 'دقائق مراجعة',
-                    ),
-                    _ProgressMetric(
-                      width: width,
-                      icon: Icons.text_fields_rounded,
-                      value: _arabicNumber(progress.totalAcceptedWords),
-                      label: 'كلمات تمت متابعتها',
-                    ),
-                    _ProgressMetric(
-                      width: width,
-                      icon: Icons.workspace_premium_outlined,
-                      value: _arabicNumber(progress.completedChallenges),
-                      label: 'اختبارات مكتملة',
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'نشاط آخر 7 أيام',
-              style: TextStyle(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              key: const Key('weekly-progress-chart'),
-              height: 82,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (var index = 0; index < activity.length; index++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Text(
-                              activity[index] == 0
-                                  ? ''
-                                  : _arabicNumber(activity[index]),
-                              style: const TextStyle(fontSize: 8),
-                            ),
-                            const SizedBox(height: 2),
-                            Container(
-                              height: math
-                                  .max(
-                                    4.0,
-                                    50.0 * activity[index] / maxActivity,
-                                  )
-                                  .toDouble(),
-                              decoration: BoxDecoration(
-                                color: activity[index] == 0
-                                    ? theme.colorScheme.surfaceContainerHighest
-                                    : theme.colorScheme.primary,
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              index == 6 ? 'اليوم' : '${index - 6}',
-                              style: const TextStyle(fontSize: 8),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              key: const Key('mistakes-log-button'),
-              margin: const EdgeInsets.only(bottom: 12),
-              child: ListTile(
-                leading: const Icon(Icons.fact_check_outlined),
-                title: const Text(
-                  'سجل أخطاء التسميع',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: progress.mistakes.isEmpty
-                    ? const Text('لا توجد أخطاء مؤكدة محفوظة بعد')
-                    : Text(
-                        '${_arabicNumber(progress.totalMistakeOccurrences)} خطأ في ${_arabicNumber(progress.mistakes.length)} موضع',
-                      ),
-                trailing: const Icon(Icons.chevron_left_rounded),
-                onTap: () async {
-                  final updated = await Navigator.of(context).push(
-                    MaterialPageRoute<UserProgressSnapshot>(
-                      builder: (context) => _MistakeHistoryPage(
-                        quran: quran,
-                        mistakes: progress.mistakes,
-                        onClearMistakes: widget.onClearMistakes,
-                      ),
-                    ),
-                  );
-                  if (updated != null && mounted) {
-                    setState(() => _progress = updated);
-                  }
-                },
-              ),
-            ),
-            Text(
-              'آخر الجلسات',
-              style: TextStyle(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 4),
-            if (progress.sessions.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
-                child: Text(
-                  'ابدأ القراءة أو اختبار الحفظ لتظهر إحصاءاتك هنا.',
-                  textAlign: TextAlign.center,
-                ),
-              )
-            else
-              ListView.separated(
-                key: const Key('recent-progress-sessions'),
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: math.min(20, progress.sessions.length),
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final session = progress.sessions[index];
-                  final title = session.kind == RevisionSessionKind.memorization
-                      ? 'اختبار ${session.difficulty!.arabicLabel} • سورة ${session.surahName}'
-                      : 'مراجعة • سورة ${session.surahName}';
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      child: Text(
-                        session.kind == RevisionSessionKind.memorization
-                            ? '${_arabicNumber(session.score)}٪'
-                            : _arabicNumber(session.acceptedWords),
-                        style: const TextStyle(fontSize: 10),
-                      ),
-                    ),
-                    title: Text(title),
-                    subtitle: Text(
-                      'صفحة ${_arabicNumber(session.pageNumber)} • ${_arabicNumber((session.durationSeconds / 60).ceil())} د • ${_arabicNumber(session.mistakeCount)} إعادة',
-                      style: const TextStyle(fontSize: 10),
-                    ),
-                    trailing: session.completed
-                        ? Icon(
-                            Icons.check_circle_rounded,
-                            color: theme.colorScheme.primary,
-                          )
-                        : const Icon(Icons.pause_circle_outline_rounded),
-                  );
-                },
-              ),
-            const SizedBox(height: 4),
-            Text(
-              'النتائج مؤشرات للمراجعة مبنية على مطابقة النص، وليست حكماً على التجويد.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontSize: 9,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MistakeHistoryPage extends StatelessWidget {
-  const _MistakeHistoryPage({
-    required this.quran,
-    required this.mistakes,
-    required this.onClearMistakes,
-  });
-
-  final WarshQuranPack quran;
-  final List<RecitationMistakeRecord> mistakes;
-  final Future<UserProgressSnapshot> Function() onClearMistakes;
-
-  Future<void> _confirmClear(BuildContext context) async {
-    final shouldClear = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('مسح سجل الأخطاء؟'),
-        content: const Text(
-          'سيُحذف سجل الأخطاء فقط. لن يتأثر تقدم المراجعة أو سجل الجلسات.',
-          textDirection: TextDirection.rtl,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            key: const Key('confirm-reset-mistakes'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('مسح'),
-          ),
-        ],
-      ),
-    );
-    if (shouldClear != true || !context.mounted) return;
-    final updated = await onClearMistakes();
-    if (context.mounted) Navigator.pop(context, updated);
-  }
-
-  String _surahName(int surahNumber) {
-    if (surahNumber < 1 || surahNumber > quran.surahs.length) {
-      return _arabicNumber(surahNumber);
-    }
-    return quran.surahs[surahNumber - 1].nameArabic;
-  }
-
-  String _dateLabel(DateTime timestamp) {
-    final local = timestamp.toLocal();
-    String twoDigits(int value) => value.toString().padLeft(2, '0');
-    return '${local.year}-${twoDigits(local.month)}-${twoDigits(local.day)} '
-        '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('سجل أخطاء التسميع'),
-          actions: [
-            if (mistakes.isNotEmpty)
-              IconButton(
-                key: const Key('reset-mistakes-button'),
-                tooltip: 'مسح سجل الأخطاء',
-                onPressed: () => _confirmClear(context),
-                icon: const Icon(Icons.delete_sweep_outlined),
-              ),
-          ],
-        ),
-        body: mistakes.isEmpty
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(28),
-                  child: Text(
-                    'لا توجد أخطاء مؤكدة محفوظة بعد.',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              )
-            : ListView.separated(
-                key: const Key('mistakes-history-list'),
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),
-                itemCount: mistakes.length + 1,
-                separatorBuilder: (_, index) =>
-                    index == 0 ? const SizedBox(height: 8) : const Divider(),
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return Text(
-                      'تُحفظ محلياً مواضع عدم تطابق النص بعد تأكيدها. هذه النتائج أداة للمراجعة وليست حكماً على التجويد.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11,
-                      ),
-                    );
-                  }
-                  final mistake = mistakes[index - 1];
-                  return ListTile(
-                    key: Key('mistake-${mistake.wordId}'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      child: Text(_arabicNumber(mistake.count)),
-                    ),
-                    title: Text(
-                      MushafScriptSetting.current.text(mistake.wordDisplay),
-                      textDirection: TextDirection.rtl,
-                      style: TextStyle(
-                        fontFamily: MushafScriptSetting.current.fontFamily,
-                        fontSize: 23 * MushafScriptSetting.current.fontScale,
-                      ),
-                    ),
-                    subtitle: Text(
-                      'سورة ${_surahName(mistake.surahNumber)} • الآية ${_arabicNumber(mistake.ayahNumber)} • الصفحة ${_arabicNumber(mistake.pageNumber)}\n'
-                      'آخر مرة: ${_dateLabel(mistake.lastOccurredAt)}',
-                    ),
-                    trailing: Text(
-                      '${_arabicNumber(mistake.count)}×',
-                      style: TextStyle(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  );
-                },
-              ),
-      ),
-    );
-  }
-}
-
-class _SurahRevisionProgressPage extends StatefulWidget {
-  const _SurahRevisionProgressPage({
-    required this.quran,
-    required this.progress,
-    required this.onResetSurah,
-  });
-
-  final WarshQuranPack quran;
-  final UserProgressSnapshot progress;
-  final Future<UserProgressSnapshot> Function(int surahNumber) onResetSurah;
-
-  @override
-  State<_SurahRevisionProgressPage> createState() =>
-      _SurahRevisionProgressPageState();
-}
-
-class _SurahRevisionProgressPageState
-    extends State<_SurahRevisionProgressPage> {
-  late UserProgressSnapshot _progress = widget.progress;
-
-  int _revisedWords(QuranSurah surah) => surah.ayahs
-      .expand((ayah) => ayah.words)
-      .where((word) => _progress.revisedWordIds.contains(word.id))
-      .length;
-
-  Future<void> _confirmReset(QuranSurah surah) async {
-    final shouldReset = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('إعادة تقدم سورة ${surah.nameArabic}؟'),
-        content: const Text(
-          'سيُمسح تقدم كلمات هذه السورة فقط. لن يُحذف سجل جلسات المراجعة.',
-          textDirection: TextDirection.rtl,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            key: Key('confirm-reset-surah-${surah.number}'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('إعادة'),
-          ),
-        ],
-      ),
-    );
-    if (shouldReset != true) return;
-    final updated = await widget.onResetSurah(surah.number);
-    if (mounted) setState(() => _progress = updated);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _ThabbitLogo(size: 30),
-              SizedBox(width: 8),
-              Text('تقدم مراجعة السور'),
-            ],
-          ),
-        ),
-        body: ListView.separated(
-          key: const Key('surah-revision-progress-list'),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-          itemCount: widget.quran.surahs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 6),
-          itemBuilder: (context, index) {
-            final surah = widget.quran.surahs[index];
-            final totalWords = surah.ayahs.fold<int>(
-              0,
-              (total, ayah) => total + ayah.words.length,
-            );
-            final revisedWords = _revisedWords(surah);
-            final completion =
-                totalWords == 0 ? 0.0 : revisedWords / totalWords;
-            final percentage = (completion * 100).round();
-            return Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 7, 8, 9),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 17,
-                          backgroundColor: theme.colorScheme.secondaryContainer,
-                          child: Text(
-                            _arabicNumber(surah.number),
-                            style: const TextStyle(fontSize: 10),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'سورة ${surah.nameArabic}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              Text(
-                                revisedWords == 0
-                                    ? 'لم تبدأ مراجعتها بعد'
-                                    : 'تمت مراجعة ${_arabicNumber(percentage)}٪ • ${_arabicNumber(revisedWords)}/${_arabicNumber(totalWords)} كلمة',
-                                key: Key(
-                                  'surah-revision-label-${surah.number}',
-                                ),
-                                style: TextStyle(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          key: Key('reset-surah-progress-${surah.number}'),
-                          tooltip: 'إعادة تقدم السورة',
-                          onPressed: revisedWords == 0
-                              ? null
-                              : () => _confirmReset(surah),
-                          icon: const Icon(Icons.restart_alt_rounded),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        key: Key(
-                          'surah-revision-progress-${surah.number}',
-                        ),
-                        value: completion,
-                        minHeight: 5,
-                        backgroundColor:
-                            theme.colorScheme.surfaceContainerHighest,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _ProgressMetric extends StatelessWidget {
-  const _ProgressMetric({
-    required this.width,
-    required this.icon,
-    required this.value,
-    required this.label,
-  });
-
-  final double width;
-  final IconData icon;
-  final String value;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: width,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: .55),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: theme.colorScheme.primary),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(label, style: const TextStyle(fontSize: 9)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _WordChip extends StatelessWidget {
   const _WordChip({
     required this.word,
@@ -5146,6 +4740,7 @@ class _WordChip extends StatelessWidget {
     this.challengePromptOrdinal,
     this.hizbBoundary,
     this.listening = false,
+    this.focused = false,
   });
 
   final QuranWord word;
@@ -5153,6 +4748,9 @@ class _WordChip extends StatelessWidget {
   final bool active;
   final bool passed;
   final bool error;
+
+  /// A saved mistake the reader opened from the mistakes log.
+  final bool focused;
   final bool hidden;
   final bool showAyah;
   final double fontSize;
@@ -5166,13 +4764,18 @@ class _WordChip extends StatelessWidget {
     final markerSize = (fontSize * .92).clamp(18.0, 22.0);
     final markerDiameter =
         (word.ayah ?? 0) >= 100 ? markerSize + 8 : markerSize;
+    final errorStroke =
+        isDark ? const Color(0xFFFF9388) : const Color(0xFFB34B42);
+    final marked = error || focused;
     return AnimatedContainer(
       key: Key(
         listening
             ? 'listening-word-${word.id}'
-            : challengePromptOrdinal == null
-                ? '${error ? 'error' : hidden ? 'hidden' : 'visible'}-word-${word.id}'
-                : 'challenge-prompt-$challengePromptOrdinal',
+            : focused
+                ? 'focused-mistake-${word.id}'
+                : challengePromptOrdinal == null
+                    ? '${error ? 'error' : hidden ? 'hidden' : 'visible'}-word-${word.id}'
+                    : 'challenge-prompt-$challengePromptOrdinal',
       ),
       duration: Duration.zero,
       curve: Curves.easeOutCubic,
@@ -5180,7 +4783,7 @@ class _WordChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: listening
             ? (isDark ? const Color(0xFF66511B) : const Color(0xFFF8E6AB))
-            : error
+            : marked
                 ? (isDark ? const Color(0xFF4A2422) : const Color(0xFFF8DCD8))
                 : hidden
                     ? Colors.transparent
@@ -5189,13 +4792,17 @@ class _WordChip extends StatelessWidget {
                             ? const Color(0xFF66511B)
                             : const Color(0xFFE9C979))
                         : Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        border: error
-            ? Border.all(
-                color:
-                    isDark ? const Color(0xFFFF9388) : const Color(0xFFB34B42),
-                width: 1.2,
-              )
+        borderRadius: BorderRadius.circular(focused ? 8 : 6),
+        border: marked
+            ? Border.all(color: errorStroke, width: focused ? 2 : 1.2)
+            : null,
+        boxShadow: focused
+            ? [
+                BoxShadow(
+                  color: errorStroke.withValues(alpha: .22),
+                  spreadRadius: 4,
+                ),
+              ]
             : null,
       ),
       child: Row(
@@ -5230,7 +4837,7 @@ class _WordChip extends StatelessWidget {
                 fontWeight: FontWeight.w400,
                 color: hidden
                     ? Colors.transparent
-                    : error
+                    : marked
                         ? (isDark
                             ? const Color(0xFFFF9388)
                             : const Color(0xFF9B3D35))
