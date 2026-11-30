@@ -1060,53 +1060,6 @@ void main() {
     expect(find.byKey(const Key('active-challenge-banner')), findsNothing);
   });
 
-  testWidgets('«حسبك» is said in the male voice the reader picks',
-      (tester) async {
-    final spoken = <Object?>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('thabbit/device_feedback'),
-      (call) async {
-        switch (call.method) {
-          case 'listVoiceCues':
-            return [
-              {'id': 'ar-voice-m', 'gender': 'male'},
-              {'id': 'ar-voice-x', 'gender': 'unknown'},
-              {'id': 'ar-voice-f', 'gender': 'female'},
-            ];
-          case 'speakVoiceCue':
-            spoken.add(call.arguments);
-            return true;
-        }
-        return true;
-      },
-    );
-    addTearDown(() => tester.binding.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-            const MethodChannel('thabbit/device_feedback'), null));
-    await tester.pumpWidget(HifdhApp(
-        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
-    await pumpQuranLoaded(tester);
-
-    await tester.tap(find.byKey(const Key('memorization-challenge-button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('test-kind-mini')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('voice-auto')), findsOneWidget);
-    expect(find.byKey(const Key('voice-ar-voice-m')), findsOneWidget);
-    expect(find.byKey(const Key('voice-ar-voice-x')), findsOneWidget);
-    // Voices the phone marks as female are not offered.
-    expect(find.byKey(const Key('voice-ar-voice-f')), findsNothing);
-
-    await tester.ensureVisible(find.byKey(const Key('voice-ar-voice-m')));
-    await tester.tap(find.byKey(const Key('voice-ar-voice-m')));
-    await tester.pumpAndSettle();
-    expect(spoken.last, {'text': 'حَسْبُكْ', 'voice': 'ar-voice-m'});
-    expect(
-      await SharedPreferencesAsync().getString('mini_test.voice.v1'),
-      'ar-voice-m',
-    );
-  });
-
   testWidgets('manual page navigation never cancels an active test',
       (tester) async {
     await tester.pumpWidget(

@@ -1892,10 +1892,7 @@ class _RecitationScreenState extends State<RecitationScreen>
     final spoken = run.setup.speakHasbuk
         ? Future<bool>.delayed(
             const Duration(milliseconds: 250),
-            () => _voiceCue.speak(
-              VoiceCue.hasbuk,
-              voiceId: run.setup.voiceId,
-            ),
+            () => _voiceCue.speak(VoiceCue.hasbuk),
           )
         : null;
     unawaited(HapticFeedback.mediumImpact());
@@ -4241,38 +4238,6 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
   late int _rounds;
   late bool _speakHasbuk;
   bool? _voiceWorks;
-  List<VoiceOption> _voices = const [];
-  String? _voiceId;
-  static const _voicePreferenceKey = 'mini_test.voice.v1';
-
-  /// The phone's Arabic voices, without those it marks as female.
-  Future<void> _loadVoices() async {
-    String? saved;
-    try {
-      saved = await SharedPreferencesAsync().getString(_voicePreferenceKey);
-    } catch (_) {}
-    final voices = await const VoiceCue().voices();
-    if (!mounted) return;
-    setState(() {
-      _voices = voices.where((voice) => !voice.isFemale).toList();
-      _voiceId = _voices.any((voice) => voice.id == saved) ? saved : null;
-    });
-  }
-
-  Future<void> _chooseVoice(String? voiceId) async {
-    setState(() => _voiceId = voiceId);
-    try {
-      final preferences = SharedPreferencesAsync();
-      if (voiceId == null) {
-        await preferences.remove(_voicePreferenceKey);
-      } else {
-        await preferences.setString(_voicePreferenceKey, voiceId);
-      }
-    } catch (_) {}
-    final works =
-        await const VoiceCue().speak(VoiceCue.hasbuk, voiceId: voiceId);
-    if (mounted) setState(() => _voiceWorks = works);
-  }
 
   @override
   void initState() {
@@ -4283,7 +4248,6 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
     _dailySessions = plan?.dailySessions ?? 1;
     _difficulty = plan?.difficulty ?? MemorizationDifficulty.medium;
     _miniTest = widget.initialMiniTest;
-    unawaited(_loadVoices());
     final mini = widget.initialMiniTestSetup;
     _rounds = mini?.rounds ?? 3;
     _speakHasbuk = mini?.speakHasbuk ?? true;
@@ -4461,60 +4425,14 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
                     child: TextButton.icon(
                       key: const Key('mini-voice-test'),
                       onPressed: () async {
-                        final works = await const VoiceCue()
-                            .speak(VoiceCue.hasbuk, voiceId: _voiceId);
+                        final works =
+                            await const VoiceCue().speak(VoiceCue.hasbuk);
                         if (mounted) setState(() => _voiceWorks = works);
                       },
                       icon: const Icon(Icons.volume_up_rounded),
                       label: const Text('تجربة الصوت'),
                     ),
                   ),
-                if (_speakHasbuk && _voices.length > 1) ...[
-                  const Text(
-                    'الصوت',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 7,
-                    runSpacing: 7,
-                    children: [
-                      ChoiceChip(
-                        key: const Key('voice-auto'),
-                        avatar: const Icon(Icons.man_rounded, size: 18),
-                        label: const Text('تلقائي (رجل)'),
-                        selected: _voiceId == null,
-                        onSelected: (_) => unawaited(_chooseVoice(null)),
-                      ),
-                      for (final (index, voice) in _voices.indexed)
-                        ChoiceChip(
-                          key: Key('voice-${voice.id}'),
-                          avatar: Icon(
-                            voice.isMale
-                                ? Icons.man_rounded
-                                : Icons.record_voice_over_rounded,
-                            size: 18,
-                          ),
-                          label: Text(
-                            voice.isMale
-                                ? 'رجل ${_arabicNumber(index + 1)}'
-                                : 'صوت ${_arabicNumber(index + 1)}',
-                          ),
-                          selected: _voiceId == voice.id,
-                          onSelected: (_) => unawaited(_chooseVoice(voice.id)),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'اضغط على صوت لتسمعه، واختر صوت الرجل الذي يعجبك.',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 11,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                ],
                 if (_speakHasbuk && _voiceWorks == false)
                   _VoiceMissingNote(
                     onAddVoice: () => unawaited(
@@ -4551,7 +4469,6 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
                       difficulty: _difficulty,
                       rounds: _rounds,
                       speakHasbuk: _speakHasbuk,
-                      voiceId: _voiceId,
                     ),
                   ),
                   icon: const Icon(Icons.bolt_rounded),

@@ -44,11 +44,9 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "prepareVoiceCue" -> cue.prepare { available -> result.success(available) }
-                "speakVoiceCue" -> cue.speak(
-                    call.argument<String>("text") ?: "حَسْبُكْ",
-                    call.argument<String>("voice"),
-                ) { spoken -> result.success(spoken) }
-                "listVoiceCues" -> cue.listVoices { voices -> result.success(voices) }
+                "speakVoiceCue" -> cue.speak(call.argument<String>("text") ?: "حَسْبُكْ") {
+                    spoken -> result.success(spoken)
+                }
                 "openVoiceSettings" -> result.success(cue.openVoiceSettings())
                 else -> result.notImplemented()
             }

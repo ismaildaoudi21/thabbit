@@ -55,7 +55,6 @@ class MiniTestSetup {
     required this.difficulty,
     required this.rounds,
     required this.speakHasbuk,
-    this.voiceId,
   });
 
   final int startHizb;
@@ -63,10 +62,6 @@ class MiniTestSetup {
   final MemorizationDifficulty difficulty;
   final int rounds;
   final bool speakHasbuk;
-
-  /// The voice the reader picked for «حسبك»; null lets the phone choose a
-  /// man's voice.
-  final String? voiceId;
 }
 
 /// Picks [rounds] runs of consecutive ayahs from [ayahs], in reading order,

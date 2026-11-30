@@ -1,7 +1,7 @@
 name: quran_warsh_hifdh
 description: Thabbit - offline-first Warsh memorisation and revision companion.
 publish_to: none
-version: 0.3.0+18
+version: 0.3.0+19
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

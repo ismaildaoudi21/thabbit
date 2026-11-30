@@ -12,7 +12,7 @@ import android.speech.tts.Voice
 import java.util.Locale
 
 /**
- * Speaks short Arabic cues (حَسْبُكَ at the end of a mini-test round) with
+ * Speaks short Arabic cues (حَسْبُكْ at the end of a mini-test round) with
  * the phone's own text-to-speech.
  *
  * The phone's default engine often has no Arabic voice (Huawei's or
@@ -24,6 +24,13 @@ import java.util.Locale
 class VoiceCue(private val context: Context) {
     companion object {
         private const val GOOGLE_ENGINE = "com.google.android.tts"
+
+        /**
+         * The reader's chosen voice: the 7th of the phone's Arabic voices that
+         * are not marked female, in the order of [loadArabicVoices]. With
+         * Google's engine this is a man's voice.
+         */
+        private const val PREFERRED_VOICE_INDEX = 6
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -46,31 +53,22 @@ class VoiceCue(private val context: Context) {
         connect(null)
     }
 
-    /** The installed Arabic voices, best first, with their gender when known. */
-    fun listVoices(onResult: (List<Map<String, String>>) -> Unit) {
-        prepare {
-            onResult(
-                arabicVoices.map {
-                    mapOf("id" to it.name, "gender" to genderOf(it))
-                },
-            )
-        }
-    }
-
     /**
-     * Says [text] in a man's voice: the reader's chosen voice, else a voice
-     * the engine marks as male. Engines such as Google's do not say which of
-     * their voices are male, so an unknown voice is lowered in pitch.
+     * Says [text] in a man's voice: the 7th Arabic voice when the phone has
+     * that many, else a voice the engine marks as male. Engines such as
+     * Google's do not say which of their voices are male, so an unknown
+     * voice is lowered in pitch.
      */
-    fun speak(text: String, voiceId: String?, onDone: (Boolean) -> Unit) {
+    fun speak(text: String, onDone: (Boolean) -> Unit) {
         prepare { available ->
             val tts = engine
             if (!available || tts == null) {
                 onDone(false)
                 return@prepare
             }
-            val picked = arabicVoices.firstOrNull { it.name == voiceId }
-            val voice = picked ?: arabicVoices.firstOrNull { genderOf(it) == "male" }
+            val candidates = arabicVoices.filter { genderOf(it) != "female" }
+            val preferred = candidates.getOrNull(PREFERRED_VOICE_INDEX)
+            val voice = preferred ?: candidates.firstOrNull { genderOf(it) == "male" }
             if (voice != null) {
                 try {
                     tts.voice = voice
@@ -80,7 +78,7 @@ class VoiceCue(private val context: Context) {
             tts.setPitch(
                 when {
                     voice != null && genderOf(voice) == "male" -> 0.95f
-                    picked != null -> 0.9f
+                    preferred != null -> 0.9f
                     else -> 0.78f
                 },
             )
