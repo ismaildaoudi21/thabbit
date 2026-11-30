@@ -711,6 +711,7 @@ class _RecitationScreenState extends State<RecitationScreen>
   static const _recognitionIntervalFrames = 10;
   static const _savedPageKey = 'reader.last_page_index';
   static const _mistakeVibrationKey = 'reader.mistake_vibration.v1';
+  static const _askRecitationStartKey = 'reader.ask_recitation_start.v1';
   WarshQuranPack? _quran;
   WarshNavigationPack? _navigation;
   Map<String, WarshNavigationPosition> _hizbBoundariesByAyah = const {};
@@ -767,6 +768,9 @@ class _RecitationScreenState extends State<RecitationScreen>
   int _lastProgressFrame = 0;
   bool _comfortableReading = false;
   double _readerScale = 1;
+
+  /// Whether the start and resume buttons first ask where to begin.
+  bool _askRecitationStart = true;
   _MistakeWalk? _mistakeWalk;
   String? _focusedWordId;
   final GlobalKey _focusedWordKey = GlobalKey();
@@ -2961,6 +2965,19 @@ class _RecitationScreenState extends State<RecitationScreen>
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () => open(_showRecitationStart),
                         ),
+                        SwitchListTile(
+                          key: const Key('ask-recitation-start-toggle'),
+                          title: const Text('اسألني من أين أبدأ'),
+                          subtitle: const Text(
+                            'عند الضغط على ابدأ التسميع أو متابعة التسميع',
+                          ),
+                          secondary: const Icon(Icons.help_center_outlined),
+                          value: _askRecitationStart,
+                          onChanged: (ask) {
+                            unawaited(_setAskRecitationStart(ask));
+                            setModalState(() {});
+                          },
+                        ),
                         Column(
                           children: [
                             SwitchListTile(
@@ -4185,7 +4202,7 @@ class _RecitationScreenState extends State<RecitationScreen>
                                       key: const Key('session-control'),
                                       onPressed: _words.isEmpty || _busy
                                           ? null
-                                          : _toggleSession,
+                                          : _onSessionControl,
                                       style: FilledButton.styleFrom(
                                         backgroundColor: primary,
                                         foregroundColor: primaryForeground,

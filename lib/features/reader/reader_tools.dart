@@ -15,10 +15,14 @@ extension _ReaderTools on _RecitationScreenState {
       final comfortable =
           await preferences.getBool('reader.comfortable.v1') ?? false;
       final scale = await preferences.getDouble('reader.font_scale.v1') ?? 1;
+      final askStart = await preferences
+              .getBool(_RecitationScreenState._askRecitationStartKey) ??
+          true;
       if (mounted) {
         _updateReader(() {
           _comfortableReading = comfortable;
           _readerScale = scale.clamp(.85, 1.6);
+          _askRecitationStart = askStart;
         });
       }
     } catch (_) {}
@@ -62,6 +66,40 @@ extension _ReaderTools on _RecitationScreenState {
               textDirection: TextDirection.rtl)));
       return;
     }
+    final index = await _pickRecitationStart();
+    if (index != null && index >= 0 && mounted) {
+      await _setRecitationStart(index);
+    }
+  }
+
+  /// The start or resume button: asks where to begin (unless the reader
+  /// turned that off, or a test fixes the start), then starts listening.
+  Future<void> _onSessionControl() async {
+    if (_state != SessionState.listening &&
+        _askRecitationStart &&
+        _challenge == null &&
+        _words.isNotEmpty) {
+      final index = await _pickRecitationStart(offerContinue: true);
+      if (index == null || !mounted) return;
+      if (index >= 0 && index != _current) await _setRecitationStart(index);
+      if (!mounted) return;
+    }
+    await _toggleSession();
+  }
+
+  Future<void> _setAskRecitationStart(bool ask) async {
+    _updateReader(() => _askRecitationStart = ask);
+    try {
+      await (_preferences ??= SharedPreferencesAsync())
+          .setBool(_RecitationScreenState._askRecitationStartKey, ask);
+    } catch (_) {}
+  }
+
+  /// Lists where recitation can begin on this page: where the reader got
+  /// to (when [offerContinue]), the top of the page, then every ayah.
+  /// Returns a word index, -1 to carry on from the current word, or null
+  /// when dismissed.
+  Future<int?> _pickRecitationStart({bool offerContinue = false}) async {
     final beginnings = <int>[0];
     for (var i = 1; i < _words.length; i++) {
       if (_words[i].ayah != _words[i - 1].ayah ||
@@ -69,42 +107,112 @@ extension _ReaderTools on _RecitationScreenState {
         beginnings.add(i);
       }
     }
-    final index = await showModalBottomSheet<int>(
+    final current = _current.clamp(0, _words.length - 1);
+    final currentAyahStart =
+        beginnings.lastWhere((index) => index <= current, orElse: () => 0);
+    final showContinue = offerContinue && current > 0;
+    final script = MushafScriptSetting.current;
+    String surahName(int index) =>
+        _quran!.surahs[_words[index].surah! - 1].nameArabic;
+    Widget opening(int index) => Text(
+        script.text(_words.skip(index).take(5).map((w) => w.display).join(' ')),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+            fontFamily: script.fontFamily,
+            fontSize: 20 * script.fontScale,
+            height: script.lineHeight + .2));
+    return showModalBottomSheet<int>(
         context: context,
         useSafeArea: true,
         isScrollControlled: true,
         showDragHandle: true,
-        builder: (context) => Directionality(
-            textDirection: TextDirection.rtl,
-            child: SizedBox(
-                height: MediaQuery.sizeOf(context).height * .7,
-                child: ListView(children: [
-                  const ListTile(
-                      title: Text('ابدأ التسميع من…'),
-                      subtitle: Text('اختيار البداية لا يحذف تقدمك المحفوظ.')),
-                  for (final i in beginnings)
-                    ListTile(
-                        key: Key('recitation-start-$i'),
-                        leading: Icon(i == 0
-                            ? Icons.first_page
-                            : Icons.play_arrow_rounded),
-                        title: Text(i == 0
-                            ? 'بداية الصفحة'
-                            : 'سورة ${_quran!.surahs[_words[i].surah! - 1].nameArabic} • الآية ${_words[i].ayah}'),
-                        subtitle: Text(
-                            MushafScriptSetting.current.text(_words
-                                .skip(i)
-                                .take(5)
-                                .map((w) => w.display)
-                                .join(' ')),
-                            style: TextStyle(
-                                fontFamily:
-                                    MushafScriptSetting.current.fontFamily,
-                                fontSize: 20 *
-                                    MushafScriptSetting.current.fontScale)),
-                        onTap: () => Navigator.pop(context, i)),
-                ]))));
-    if (index != null && mounted) await _setRecitationStart(index);
+        builder: (sheetContext) {
+          final scheme = Theme.of(sheetContext).colorScheme;
+          return Directionality(
+              textDirection: TextDirection.rtl,
+              child: SizedBox(
+                  height: MediaQuery.sizeOf(sheetContext).height * .72,
+                  child: Column(
+                      key: const Key('recitation-start-sheet'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('من أين تبدأ التسميع؟',
+                                      style: TextStyle(
+                                          color: scheme.primary,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800)),
+                                  const SizedBox(height: 2),
+                                  Text('اختيار البداية لا يحذف تقدمك المحفوظ.',
+                                      style: TextStyle(
+                                          color: scheme.onSurfaceVariant,
+                                          fontSize: 13)),
+                                ])),
+                        if (showContinue)
+                          Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                              child: Material(
+                                  color: scheme.primaryContainer,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(18)),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: ListTile(
+                                      key: const Key(
+                                          'recitation-start-continue'),
+                                      leading: CircleAvatar(
+                                          backgroundColor: scheme.primary,
+                                          foregroundColor: scheme.onPrimary,
+                                          child: const Icon(
+                                              Icons.play_arrow_rounded)),
+                                      title: Text(
+                                          'تابع من حيث وصلت · ${surahName(current)} ${_words[current].ayah}',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w800)),
+                                      subtitle: opening(current),
+                                      onTap: () =>
+                                          Navigator.pop(sheetContext, -1)))),
+                        Expanded(
+                            child: ListView(children: [
+                          for (final i in beginnings)
+                            ListTile(
+                                key: Key('recitation-start-$i'),
+                                leading: Icon(
+                                    i == 0
+                                        ? Icons.first_page_rounded
+                                        : Icons.play_arrow_rounded,
+                                    color: scheme.primary),
+                                title: Text(i == 0
+                                    ? 'بداية الصفحة · ${surahName(i)} ${_words[i].ayah}'
+                                    : '${surahName(i)} · الآية ${_words[i].ayah}'),
+                                subtitle: opening(i),
+                                trailing: offerContinue &&
+                                        i == currentAyahStart &&
+                                        current > 0
+                                    ? Text('أنت هنا',
+                                        style: TextStyle(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.w700))
+                                    : null,
+                                onTap: () => Navigator.pop(sheetContext, i)),
+                        ])),
+                        if (offerContinue)
+                          Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                              child: TextButton(
+                                  key: const Key('recitation-start-dont-ask'),
+                                  onPressed: () {
+                                    unawaited(_setAskRecitationStart(false));
+                                    Navigator.pop(sheetContext, -1);
+                                  },
+                                  child: const Text(
+                                      'ابدأ ولا تسألني مجددًا (يمكنك تغييره من الإعدادات)'))),
+                      ])));
+        });
   }
 
   Future<void> _showBulkReset() async {

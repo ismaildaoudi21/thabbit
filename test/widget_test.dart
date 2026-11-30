@@ -130,6 +130,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
     });
   });
 
@@ -609,6 +610,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': initial.encode(),
     });
     final audio = FakeAudioCapture();
@@ -661,6 +663,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': initial.encode(),
     });
     const feedback = MethodChannel('thabbit/device_feedback');
@@ -855,6 +858,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': initial.encode(),
     });
     await tester.pumpWidget(HifdhApp(
@@ -889,6 +893,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': progress.encode(),
     });
     Badge badge() =>
@@ -1185,6 +1190,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': initialProgress.encode(),
     });
     await tester.pumpWidget(
@@ -1253,6 +1259,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': initialProgress.encode(),
     });
     await tester.pumpWidget(
@@ -1606,6 +1613,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'appearance.dark_mode.v1': true,
     });
 
@@ -1974,6 +1982,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'reader.comfortable.v1': true,
       'reader.font_scale.v1': 1.4,
     });
@@ -2017,6 +2026,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': progress.encode(),
     });
     await tester.pumpWidget(HifdhApp(
@@ -2077,6 +2087,7 @@ void main() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
       'onboarding.hide_walkthrough.v2': true,
+      'reader.ask_recitation_start.v1': false,
       'progress.revision_sessions.v1': progress.encode(),
     });
     await tester.pumpWidget(HifdhApp(
@@ -2102,5 +2113,51 @@ void main() {
     expect(find.descendant(of: history, matching: find.textContaining('صفحة')),
         findsNothing);
     expect(find.text('15'), findsWidgets, reason: 'Ayahs recited today');
+  });
+
+  testWidgets('start and resume first ask where to begin reciting',
+      (tester) async {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+    });
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(
+        HifdhApp(audioCapture: audio, recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+
+    // A fresh page: the top of the page and every ayah, no "carry on".
+    await tester.tap(find.text('ابدأ التسميع'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('recitation-start-sheet')), findsOneWidget);
+    expect(find.byKey(const Key('recitation-start-continue')), findsNothing);
+    expect(audio.isRunning, isFalse, reason: 'Nothing starts before a choice.');
+    // Al-Fatiha's second ayah starts at the fifth word of page 1.
+    await tester.tap(find.byKey(const Key('recitation-start-4')));
+    await tester.pumpAndSettle();
+    expect(audio.isRunning, isTrue);
+    expect(find.text('إيقاف مؤقت'), findsOneWidget);
+
+    // Resuming offers to carry on from where the reader got to.
+    await tester.tap(find.text('إيقاف مؤقت'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('متابعة التسميع'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('recitation-start-continue')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('recitation-start-dont-ask')));
+    await tester.pumpAndSettle();
+    expect(audio.isRunning, isTrue);
+    expect(
+        await SharedPreferencesAsync()
+            .getBool('reader.ask_recitation_start.v1'),
+        isFalse);
+
+    // Once turned off, the button starts straight away.
+    await tester.tap(find.text('إيقاف مؤقت'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('متابعة التسميع'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('recitation-start-sheet')), findsNothing);
+    expect(audio.isRunning, isTrue);
   });
 }
