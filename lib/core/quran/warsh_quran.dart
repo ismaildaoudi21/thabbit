@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter/services.dart';
 
 const warshQuranAssetPath = 'assets/quran/warsh/warsh_quran_v10.json';
@@ -207,12 +209,25 @@ class WarshQuranPack {
   final int ayahCount;
   final int wordCount;
 
-  static Future<WarshQuranPack> loadAsset() async {
-    final source = await rootBundle.loadString(warshQuranAssetPath);
-    return WarshQuranPack.fromJson(
-      jsonDecode(source) as Map<String, dynamic>,
-    );
+  static Future<WarshQuranPack>? _loaded;
+
+  /// The pack is immutable, so it is parsed once per run and shared.
+  static Future<WarshQuranPack> loadAsset() => _loaded ??= _load();
+
+  static Future<WarshQuranPack> _load() async {
+    try {
+      final source = await rootBundle.loadString(warshQuranAssetPath);
+      // Decoding 6.9 MB of JSON into 77k words froze the first screen for
+      // seconds on phones; build the pack on a background isolate instead.
+      return await compute(_parse, source);
+    } catch (_) {
+      _loaded = null; // let a later call retry
+      rethrow;
+    }
   }
+
+  static WarshQuranPack _parse(String source) =>
+      WarshQuranPack.fromJson(jsonDecode(source) as Map<String, dynamic>);
 
   factory WarshQuranPack.fromJson(Map<String, dynamic> json) {
     final source = json['source'] as Map<String, dynamic>;

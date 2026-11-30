@@ -212,10 +212,10 @@ class UserProgressSnapshot {
   /// Every local day (yyyy-MM-dd) with at least one session. Stored apart
   /// from [sessions], which keeps only the latest 100, so long streaks and
   /// the best streak survive.
-  Set<String> get activeDays => {
+  Set<String> get activeDays => _activeDaysMemo[this] ??= Set.unmodifiable({
         ...?_activeDays,
         for (final session in sessions) dayKey(session.startedAt.toLocal()),
-      };
+      });
 
   UserProgressSnapshot _copy({
     List<RevisionSessionRecord>? sessions,
@@ -261,9 +261,17 @@ class UserProgressSnapshot {
           sessions.length;
 
   int streak({DateTime? now}) {
+    final today = _dateOnly(now ?? DateTime.now());
+    final memo = _streakMemo[this];
+    if (memo != null && memo.$1 == today) return memo.$2;
+    final value = _computeStreak(today);
+    _streakMemo[this] = (today, value);
+    return value;
+  }
+
+  int _computeStreak(DateTime today) {
     final days = activeDays;
     if (days.isEmpty) return 0;
-    final today = _dateOnly(now ?? DateTime.now());
     var cursor = days.contains(dayKey(today)) ? today : _previousDay(today);
     var count = 0;
     while (days.contains(dayKey(cursor))) {
@@ -457,6 +465,11 @@ bool shouldAdvanceRevisionPage({
 
 DateTime _dateOnly(DateTime value) =>
     DateTime(value.year, value.month, value.day);
+
+// Snapshots are immutable, so derived values are computed once per snapshot
+// (the reader asks for the streak on every rebuild).
+final _activeDaysMemo = Expando<Set<String>>('activeDays');
+final _streakMemo = Expando<(DateTime, int)>('streak');
 
 // Calendar arithmetic rather than subtracting 24 hours, so a daylight-saving
 // change can never skip or repeat a day.

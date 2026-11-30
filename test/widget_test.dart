@@ -478,14 +478,10 @@ void main() {
       ),
       findsNothing,
     );
-    expect(
-      tester
-          .widget<Wrap>(
-            find.byKey(const Key('page-word-wrap-1-1')),
-          )
-          .alignment,
-      WrapAlignment.center,
-    );
+    // Al-Fatiha is set as balanced, justified mushaf lines.
+    expect(find.byKey(const Key('opening-lines-1')), findsOneWidget);
+    expect(find.byKey(const Key('mushaf-line-1-1-0')), findsOneWidget);
+    expect(find.byKey(const Key('page-word-wrap-1-1')), findsNothing);
     expect(find.byKey(const Key('hide-verses-toggle')), findsOneWidget);
     expect(
       find.byKey(const Key('memorization-challenge-button')),
@@ -865,6 +861,45 @@ void main() {
     await tester.pumpAndSettle();
     final stored = await UserProgressStore(SharedPreferencesAsync()).load();
     expect(stored.revisedWordIds, {thirdPageWord});
+  });
+
+  testWidgets('streak badge goes away once the progress screen is opened',
+      (tester) async {
+    final now = DateTime.now();
+    final progress = UserProgressSnapshot(
+      const <RevisionSessionRecord>[],
+      activeDays: {
+        dayKey(now),
+        dayKey(DateTime(now.year, now.month, now.day - 1)),
+      },
+    );
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+      'progress.revision_sessions.v1': progress.encode(),
+    });
+    Badge badge() => tester.widget<Badge>(find.byKey(const Key('streak-badge')));
+
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    expect(badge().isLabelVisible, isTrue);
+    expect(find.descendant(
+        of: find.byKey(const Key('streak-badge')), matching: find.text('2')),
+        findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('progress-dashboard-button')));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byKey(const Key('streak-card')))).pop();
+    await tester.pumpAndSettle();
+    expect(badge().isLabelVisible, isFalse);
+
+    // Still hidden after a restart on the same day.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    expect(badge().isLabelVisible, isFalse);
   });
 
   testWidgets('opens local progress and starts an easy memorization challenge',

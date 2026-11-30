@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same as the app's light background, so launch hands over seamlessly. -->
+    <color name="thabbit_window_background">#F8F4EB</color>
+</resources>

@@ -715,6 +715,11 @@ class _RecitationScreenState extends State<RecitationScreen>
   late final ReminderScheduler _reminders;
   String? _celebration;
   Timer? _celebrationTimer;
+  static const _streakBadgeSeenKey = 'progress.streak_badge_seen.v1';
+  String? _streakBadgeSeen;
+  final Map<String, double> _wordWidthCache = {};
+  Timer? _warmTimer;
+  String? _warmedFor;
   MushafScript get _script => MushafScriptSetting.current;
 
   @override
@@ -734,13 +739,84 @@ class _RecitationScreenState extends State<RecitationScreen>
             ? const NoopReminderScheduler()
             : LocalNotificationReminderScheduler());
     MushafScriptSetting.notifier.addListener(_onScriptChanged);
+    unawaited(_restoreStreakBadge());
     _loadQuran();
     unawaited(_restoreReaderAppearance());
   }
 
   void _onScriptChanged() {
     _layoutCache.clear();
+    _warmedFor = null;
     if (mounted) setState(() {});
+  }
+
+  String _streakBadgeToken(int streak) =>
+      '${dayKey(DateTime.now())}:$streak';
+
+  /// The streak shown on the progress button, until the user has seen it.
+  /// It returns the next day, or when the streak grows.
+  int? get _unseenStreak {
+    final streak = _userProgress.streak();
+    if (streak <= 0 || _streakBadgeSeen == _streakBadgeToken(streak)) {
+      return null;
+    }
+    return streak;
+  }
+
+  Future<void> _restoreStreakBadge() async {
+    try {
+      final seen = await (_preferences ??= SharedPreferencesAsync())
+          .getString(_streakBadgeSeenKey);
+      if (mounted && seen != null) setState(() => _streakBadgeSeen = seen);
+    } catch (_) {}
+  }
+
+  void _markStreakBadgeSeen() {
+    final streak = _userProgress.streak();
+    if (streak <= 0) return;
+    final token = _streakBadgeToken(streak);
+    if (_streakBadgeSeen == token) return;
+    setState(() => _streakBadgeSeen = token);
+    unawaited(() async {
+      try {
+        await (_preferences ??= SharedPreferencesAsync())
+            .setString(_streakBadgeSeenKey, token);
+      } catch (_) {}
+    }());
+  }
+
+  /// Lays out the pages beside the current one once the reader has been
+  /// still for a moment, one page per timer tick, so a swipe never has to
+  /// measure 150 words before it can show the next page.
+  void _warmNeighbourLayouts(int pageIndex, double availableWidth) {
+    final token = '${_script.name}:$pageIndex:$availableWidth';
+    if (_warmedFor == token) return;
+    _warmedFor = token;
+    _warmTimer?.cancel();
+    final pending = [
+      for (final neighbour in [pageIndex + 1, pageIndex - 1])
+        if (neighbour >= 0 && neighbour < _pages.length) neighbour,
+    ];
+    void warmNext() {
+      if (!mounted || pending.isEmpty || _warmedFor != token) return;
+      final neighbour = pending.removeAt(0);
+      if (neighbour < _pages.length) {
+        final page = _pages[neighbour];
+        final fontSize = _mushafFontSize(page, neighbour);
+        if (neighbour < 2) {
+          _openingMushafLayout(page,
+              fontSize: fontSize, availableWidth: availableWidth);
+        } else {
+          _fixedMushafLayout(page,
+              fontSize: fontSize, availableWidth: availableWidth);
+        }
+      }
+      if (pending.isNotEmpty) {
+        _warmTimer = Timer(const Duration(milliseconds: 120), warmNext);
+      }
+    }
+
+    _warmTimer = Timer(const Duration(milliseconds: 350), warmNext);
   }
 
   bool get _revisedToday =>
@@ -1455,6 +1531,7 @@ class _RecitationScreenState extends State<RecitationScreen>
   Future<void> _showProgressDashboard() async {
     final quran = _quran;
     if (quran == null) return;
+    _markStreakBadgeSeen();
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -2330,6 +2407,7 @@ class _RecitationScreenState extends State<RecitationScreen>
     WidgetsBinding.instance.removeObserver(this);
     MushafScriptSetting.notifier.removeListener(_onScriptChanged);
     _celebrationTimer?.cancel();
+    _warmTimer?.cancel();
     _pageController.dispose();
     unawaited(_audioSubscription?.cancel());
     unawaited(_audioCapture.dispose());
@@ -2492,14 +2570,6 @@ class _RecitationScreenState extends State<RecitationScreen>
                               ButtonSegment(
                                 value: script,
                                 label: Text(script.arabicLabel),
-                                icon: Text(
-                                  'قف',
-                                  style: TextStyle(
-                                    fontFamily: script.fontFamily,
-                                    fontSize: 16,
-                                    height: 1,
-                                  ),
-                                ),
                               ),
                           ],
                           selected: {_script},
@@ -2520,6 +2590,34 @@ class _RecitationScreenState extends State<RecitationScreen>
                                 Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
+                        if (_quran case final quran?)
+                          Container(
+                            key: const Key('mushaf-script-preview'),
+                            margin: const EdgeInsets.only(top: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              _script.text(quran.basmalaWords
+                                  .map((word) => word.display)
+                                  .join(' ')),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: _script.fontFamily,
+                                fontSize: 22 * _script.fontScale,
+                                height: _script == MushafScript.mashriqi
+                                    ? 1.9
+                                    : 1.5,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -2664,7 +2762,9 @@ class _RecitationScreenState extends State<RecitationScreen>
   }
 
   double _mushafFontSize(_RecitationPage page, int pageIndex) {
-    if (pageIndex < 2) return 21;
+    // Al-Fatiha and the opening of Al-Baqarah are set large, like a printed
+    // mushaf; their layout scales down if a phone is too short.
+    if (pageIndex < 2) return 28;
     if (page.words.length > 150) return 15.25;
     if (page.words.length > 135) return 16;
     if (page.words.length > 110) return 16.75;
@@ -2673,6 +2773,16 @@ class _RecitationScreenState extends State<RecitationScreen>
   }
 
   double _mushafWordWidth(
+    QuranWord word, {
+    required bool showAyah,
+    required double fontSize,
+  }) {
+    if (_wordWidthCache.length > 20000) _wordWidthCache.clear();
+    return _wordWidthCache['${_script.name}|$fontSize|$showAyah|${word.id}'] ??=
+        _measureMushafWord(word, showAyah: showAyah, fontSize: fontSize);
+  }
+
+  double _measureMushafWord(
     QuranWord word, {
     required bool showAyah,
     required double fontSize,
@@ -2854,8 +2964,55 @@ class _RecitationScreenState extends State<RecitationScreen>
           ),
         ),
     ];
-    if (_layoutCache.length >= 8) _layoutCache.remove(_layoutCache.keys.first);
+    if (_layoutCache.length >= 16) {
+      _layoutCache.remove(_layoutCache.keys.first);
+    }
     return _layoutCache[cacheKey] = result;
+  }
+
+  bool _endsAyah(_RecitationPage page, int index) {
+    final word = page.words[index];
+    return index == page.words.length - 1 ||
+        word.surah != page.words[index + 1].surah ||
+        word.ayah != page.words[index + 1].ayah;
+  }
+
+  /// Balanced, justified lines for the two opening pages.
+  List<_MushafSectionLayout> _openingMushafLayout(
+    _RecitationPage page, {
+    required double fontSize,
+    required double availableWidth,
+  }) {
+    final cacheKey =
+        'opening:${_script.name}:${page.label}:$fontSize:$availableWidth';
+    final cached = _layoutCache[cacheKey];
+    if (cached != null) return cached;
+    final result = <_MushafSectionLayout>[];
+    for (final section in page.sections) {
+      final indices = [
+        for (var local = 0; local < section.words.length; local++)
+          section.wordOffset + local,
+      ];
+      final widths = [
+        for (final index in indices)
+          _mushafWordWidth(
+            page.words[index],
+            showAyah: _endsAyah(page, index),
+            fontSize: fontSize,
+          ),
+      ];
+      final total = widths.fold<double>(0, (sum, width) => sum + width) +
+          3.0 * math.max(0, widths.length - 1);
+      final lineCount = math.max(1, (total / (availableWidth * .9)).ceil());
+      result.add(_MushafSectionLayout(
+        section: section,
+        lines: _balanceMushafLines(indices, widths, lineCount, availableWidth),
+      ));
+    }
+    if (_layoutCache.length >= 16) {
+      _layoutCache.remove(_layoutCache.keys.first);
+    }
+    return _layoutCache[cacheKey] = List.unmodifiable(result);
   }
 
   Widget _buildMushafPage(
@@ -2869,6 +3026,7 @@ class _RecitationScreenState extends State<RecitationScreen>
     final isActive = !isPlayback && pageIndex == _selectedPageIndex;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final usesOpeningPageLayout = pageIndex < 2 || comfortableReading;
+    final isOpeningPage = pageIndex < 2 && !comfortableReading;
     final fontSize = comfortableReading
         ? 24 * _readerScale
         : _mushafFontSize(page, pageIndex);
@@ -2951,6 +3109,7 @@ class _RecitationScreenState extends State<RecitationScreen>
                 MushafScript.mashriqi
             ? _EasternSurahBanner(
                 name: section.surah.nameArabic,
+                order: _script.number(section.surah.number),
                 ayahCount: _script.number(section.surah.ayahCount),
                 isDark: isDark,
               )
@@ -3001,19 +3160,19 @@ class _RecitationScreenState extends State<RecitationScreen>
                 fontSize: fontSize,
                 availableWidth: contentWidth,
               );
-        final fixedLines = <Widget>[];
-        for (final layout in fixedLayouts) {
-          final section = layout.section;
-          if (section.ayahs.first.number == 1) {
-            fixedLines.add(surahHeading(section));
-            if (section.surah.hasBasmala) fixedLines.add(basmala(section));
-          }
-          for (var lineIndex = 0;
-              lineIndex < layout.lines.length;
-              lineIndex++) {
-            final line = layout.lines[lineIndex];
-            fixedLines.add(
-              SizedBox(
+        if (isActive && !comfortableReading) {
+          _warmNeighbourLayouts(pageIndex, contentWidth);
+        }
+
+        // Each line gets its own layer: a highlight during recitation then
+        // repaints one line instead of the whole page.
+        Widget mushafLine(
+          _RecitationPageSection section,
+          int lineIndex,
+          _MushafWordLine line,
+        ) =>
+            RepaintBoundary(
+              child: SizedBox(
                 width: contentWidth,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -3035,11 +3194,51 @@ class _RecitationScreenState extends State<RecitationScreen>
                 ),
               ),
             );
+
+        final fixedLines = <Widget>[];
+        for (final layout in fixedLayouts) {
+          final section = layout.section;
+          if (section.ayahs.first.number == 1) {
+            fixedLines.add(surahHeading(section));
+            if (section.surah.hasBasmala) fixedLines.add(basmala(section));
+          }
+          for (var lineIndex = 0;
+              lineIndex < layout.lines.length;
+              lineIndex++) {
+            fixedLines.add(mushafLine(section, lineIndex, layout.lines[lineIndex]));
           }
         }
 
         final openingSections = <Widget>[];
-        if (usesOpeningPageLayout) {
+        if (isOpeningPage) {
+          // Generous spacing as in a printed mushaf, so marks never crowd
+          // the line above.
+          final gap = fontSize * (_script == MushafScript.mashriqi ? .95 : .75);
+          for (final layout in _openingMushafLayout(
+            page,
+            fontSize: fontSize,
+            availableWidth: contentWidth,
+          )) {
+            final section = layout.section;
+            if (section.ayahs.first.number == 1) {
+              openingSections
+                ..add(surahHeading(section))
+                ..add(SizedBox(height: gap * .9));
+              if (section.surah.hasBasmala) {
+                openingSections
+                  ..add(basmala(section))
+                  ..add(SizedBox(height: gap));
+              }
+            }
+            for (var lineIndex = 0;
+                lineIndex < layout.lines.length;
+                lineIndex++) {
+              if (lineIndex > 0) openingSections.add(SizedBox(height: gap));
+              openingSections
+                  .add(mushafLine(section, lineIndex, layout.lines[lineIndex]));
+            }
+          }
+        } else if (usesOpeningPageLayout) {
           for (final section in page.sections) {
             if (section.ayahs.first.number == 1) {
               openingSections.add(surahHeading(section));
@@ -3074,9 +3273,20 @@ class _RecitationScreenState extends State<RecitationScreen>
         final pageBody = comfortableReading
             ? SingleChildScrollView(
                 key: Key('comfortable-page-${page.label}'), child: openingBody)
-            : usesOpeningPageLayout
+            : isOpeningPage
                 ? Center(
-                    child: openingBody,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SizedBox(
+                        width: contentWidth,
+                        child: Column(
+                          key: Key('opening-lines-${page.label}'),
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: openingSections,
+                        ),
+                      ),
+                    ),
                   )
                 : Column(
                     key: Key('fixed-mushaf-lines-${page.label}'),
@@ -3207,9 +3417,9 @@ class _RecitationScreenState extends State<RecitationScreen>
                         onPressed: _showProgressDashboard,
                         icon: Badge(
                           key: const Key('streak-badge'),
-                          isLabelVisible: _userProgress.streak() > 0,
+                          isLabelVisible: _unseenStreak != null,
                           backgroundColor: const Color(0xFFE0782E),
-                          label: Text('${_userProgress.streak()}'),
+                          label: Text('${_unseenStreak ?? ''}'),
                           child: const Icon(Icons.insights_outlined),
                         ),
                         color: muted,
@@ -4811,28 +5021,16 @@ class _AyahRosette extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gold = isDark ? _easternGoldDark : _easternGold;
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _RosettePainter(gold),
-        child: Center(
-          child: Padding(
-            padding: EdgeInsets.all(size * .2),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                number,
-                maxLines: 1,
-                style: TextStyle(
-                  fontFamily: 'AmiriQuran',
-                  color: isDark ? const Color(0xFFE6D29C) : _easternGreen,
-                  fontSize: 11,
-                  height: 1,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
+    return Semantics(
+      label: number,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(
+          painter: _RosettePainter(
+            gold,
+            number: number,
+            ink: isDark ? const Color(0xFFE6D29C) : _easternGreen,
           ),
         ),
       ),
@@ -4841,9 +5039,17 @@ class _AyahRosette extends StatelessWidget {
 }
 
 class _RosettePainter extends CustomPainter {
-  const _RosettePainter(this.gold);
+  const _RosettePainter(this.gold, {this.number, this.ink});
 
   final Color gold;
+  final String? number;
+  final Color? ink;
+
+  /// Amiri's Arabic-Indic digits are drawn with their ink centred 0.228 em
+  /// above the baseline (measured from the font), far from the middle of
+  /// its tall line box. Centring that ink, not the line box, puts every
+  /// number in the middle of the rosette.
+  static const _digitInkAboveBaseline = .228;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -4864,21 +5070,52 @@ class _RosettePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = .8,
     );
+    final text = number;
+    if (text == null || text.isEmpty) return;
+    final fontSize = radius * (text.length >= 3 ? .78 : .92);
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          fontFamily: 'AmiriQuran',
+          color: ink,
+          fontSize: fontSize,
+        ),
+      ),
+      textDirection: TextDirection.rtl,
+      maxLines: 1,
+    )..layout();
+    final baseline =
+        painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+    painter.paint(
+      canvas,
+      Offset(
+        center.dx - painter.width / 2,
+        center.dy - baseline + _digitInkAboveBaseline * fontSize,
+      ),
+    );
+    painter.dispose();
   }
 
   @override
-  bool shouldRepaint(_RosettePainter oldDelegate) => oldDelegate.gold != gold;
+  bool shouldRepaint(_RosettePainter oldDelegate) =>
+      oldDelegate.gold != gold ||
+      oldDelegate.number != number ||
+      oldDelegate.ink != ink;
 }
 
-/// Ornamented surah title cartouche of an Eastern mushaf.
+/// Ornamented surah title cartouche of an Eastern mushaf: the surah's order
+/// on the right, its ayah count on the left.
 class _EasternSurahBanner extends StatelessWidget {
   const _EasternSurahBanner({
     required this.name,
+    required this.order,
     required this.ayahCount,
     required this.isDark,
   });
 
   final String name;
+  final String order;
   final String ayahCount;
   final bool isDark;
 
@@ -4886,46 +5123,56 @@ class _EasternSurahBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final gold = isDark ? _easternGoldDark : _easternGold;
     final ink = isDark ? const Color(0xFFF2F0E8) : _easternGreen;
+    Widget medallion(String label, String value) => Container(
+          height: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: gold.withValues(alpha: isDark ? .22 : .16),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: gold, width: .9),
+          ),
+          child: Text(
+            '$label $value',
+            textAlign: TextAlign.center,
+            // The platform font keeps this small label vertically centred.
+            style: TextStyle(
+              color: ink,
+              fontSize: 10,
+              height: 1,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        );
     return Container(
       key: Key('eastern-surah-banner-$name'),
-      height: 30,
+      height: 32,
       margin: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 5),
       decoration: BoxDecoration(
         color: gold.withValues(alpha: isDark ? .16 : .12),
-        borderRadius: BorderRadius.circular(15),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: gold, width: 1.2),
       ),
       child: Row(
         children: [
-          const SizedBox(width: 6),
-          SizedBox(
-            width: 18,
-            height: 18,
-            child: CustomPaint(painter: _RosettePainter(gold)),
-          ),
+          medallion('ترتيبها', order),
           Expanded(
             child: Text(
               'سُورَةُ $name',
               textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontFamily: 'AmiriQuran',
                 color: ink,
                 fontSize: 15,
-                height: 1.1,
+                height: 1,
                 fontWeight: FontWeight.w700,
               ),
             ),
           ),
-          Text(
-            'آياتها $ayahCount',
-            style: TextStyle(
-              fontFamily: 'AmiriQuran',
-              color: ink.withValues(alpha: .8),
-              fontSize: 10,
-              height: 1,
-            ),
-          ),
-          const SizedBox(width: 8),
+          medallion('آياتها', ayahCount),
         ],
       ),
     );
