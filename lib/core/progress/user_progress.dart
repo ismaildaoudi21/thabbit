@@ -109,6 +109,7 @@ class RevisionPlan {
     required this.difficulty,
     required this.dailySessions,
     required this.createdAt,
+    this.startThumunId,
   });
 
   final int startHizb;
@@ -117,12 +118,34 @@ class RevisionPlan {
   final int dailySessions;
   final DateTime createdAt;
 
+  /// The eighth the plan's first test starts from, drawn at random when the
+  /// plan is created. Plans saved before it existed start at their first.
+  final int? startThumunId;
+
+  int get firstThumunId => (startHizb - 1) * 8 + 1;
+  int get lastThumunId => endHizb * 8;
+  int get thumunCount => lastThumunId - firstThumunId + 1;
+
+  RevisionPlan withStartThumun(int thumunId) => RevisionPlan(
+        startHizb: startHizb,
+        endHizb: endHizb,
+        difficulty: difficulty,
+        dailySessions: dailySessions,
+        createdAt: createdAt,
+        startThumunId: thumunId.clamp(firstThumunId, lastThumunId),
+      );
+
+  /// Draws a random first eighth inside the plan's range.
+  RevisionPlan withRandomStart(math.Random random) =>
+      withStartThumun(firstThumunId + random.nextInt(thumunCount));
+
   Map<String, Object?> toJson() => {
         'startHizb': startHizb,
         'endHizb': endHizb,
         'difficulty': difficulty.name,
         'dailySessions': dailySessions,
         'createdAt': createdAt.toIso8601String(),
+        if (startThumunId != null) 'startThumunId': startThumunId,
       };
 
   factory RevisionPlan.fromJson(Map<String, dynamic> json) => RevisionPlan(
@@ -132,6 +155,7 @@ class RevisionPlan {
             MemorizationDifficulty.values.byName(json['difficulty'] as String),
         dailySessions: json['dailySessions'] as int,
         createdAt: DateTime.parse(json['createdAt'] as String),
+        startThumunId: json['startThumunId'] as int?,
       );
 }
 
@@ -489,17 +513,17 @@ bool hasSameRevisionPlanConfiguration(RevisionPlan left, RevisionPlan right) =>
 
 /// Returns the next eighth for a plan without ever moving backwards.
 ///
-/// A newly configured plan begins at its first eighth. Reopening the same
-/// plan continues after the greatest eighth already attempted since that
-/// plan was created. At the end of the selected range it remains at the last
-/// eighth until the user explicitly creates or changes the plan.
+/// A new plan starts at its random [RevisionPlan.startThumunId]. After that
+/// every test takes the eighth after the latest one attempted since the plan
+/// was created, so the plan always moves on; after the last eighth of the
+/// range it continues from the first.
 int nextRevisionThumunId({
   required RevisionPlan plan,
   required Iterable<RevisionSessionRecord> sessions,
 }) {
-  final first = (plan.startHizb - 1) * 8 + 1;
-  final last = plan.endHizb * 8;
-  var greatestAttempt = first - 1;
+  final first = plan.firstThumunId;
+  final last = plan.lastThumunId;
+  RevisionSessionRecord? latest;
   for (final session in sessions) {
     final thumunId = session.thumunId;
     if (session.kind != RevisionSessionKind.memorization ||
@@ -509,7 +533,13 @@ int nextRevisionThumunId({
         thumunId > last) {
       continue;
     }
-    greatestAttempt = math.max(greatestAttempt, thumunId);
+    if (latest == null || !session.startedAt.isBefore(latest.startedAt)) {
+      latest = session;
+    }
   }
-  return greatestAttempt < first ? first : math.min(last, greatestAttempt + 1);
+  if (latest == null) {
+    return (plan.startThumunId ?? first).clamp(first, last);
+  }
+  final next = latest.thumunId! + 1;
+  return next > last ? first : next;
 }

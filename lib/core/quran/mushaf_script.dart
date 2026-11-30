@@ -54,8 +54,11 @@ class MushafScriptSetting {
   MushafScriptSetting._();
 
   static const preferenceKey = 'reader.mushaf_script.v1';
+
+  /// Eastern script unless the reader picked one in settings.
+  static const defaultScript = MushafScript.mashriqi;
   static final ValueNotifier<MushafScript> notifier =
-      ValueNotifier(MushafScript.maghribi);
+      ValueNotifier(defaultScript);
 
   static MushafScript get current => notifier.value;
 
@@ -65,10 +68,10 @@ class MushafScriptSetting {
           await (preferences ?? SharedPreferencesAsync()).getString(preferenceKey);
       notifier.value = MushafScript.values.firstWhere(
         (script) => script.name == stored,
-        orElse: () => MushafScript.maghribi,
+        orElse: () => defaultScript,
       );
     } catch (_) {
-      notifier.value = MushafScript.maghribi;
+      notifier.value = defaultScript;
     }
   }
 
@@ -126,6 +129,10 @@ const _fatha = '\u064E';
 const _damma = '\u064F';
 const _shadda = '\u0651';
 const _sukun = '\u0652';
+const _kasra = '\u0650';
+const _highMeem = '\u06e2';
+const _smallZero = '\u06df';
+const _tashilDot = '\u06ec';
 const _maghribiWaslMarks = ['\u06EC', '\u06EA', '\u06DF'];
 const _proclitics = 'وفبكل';
 
@@ -147,12 +154,31 @@ String _easternWord(String source) {
       .replaceAll('\u0656', '\u08F2');
 
   final clusters = _clusters(word);
+  if (_isMuqattaat(clusters)) {
+    // الٓمٓ, كٓهيعٓصٓ, حمٓ…: Eastern mushafs write the disjointed letters
+    // bare, with the madda alone. The vowels and shaddas of the Warsh source
+    // would collide with the madda in Naskh.
+    return clusters.map(_bareMuqattaatLetter).join();
+  }
   final skeleton = clusters.map((cluster) => cluster[0]).join();
 
   for (var index = 0; index < clusters.length; index++) {
     if (_isWaslAlif(clusters, index)) {
       // Eastern dabt writes hamzat al-wasl as ٱ without a vowel.
       clusters[index] = '\u0671';
+    }
+  }
+
+  // The Maghribi circle on a hamza (أَ۟ذَا for أَءِذَا) or on a waw with
+  // sukun (اَوْ۟نَبِّئُكُم) marks an eased hamza. Drawn on a hamza in Naskh
+  // it reads as a sukun, so it becomes the tas-hil dot the source uses for
+  // its other eased hamzas.
+  for (var index = 0; index < clusters.length; index++) {
+    final cluster = clusters[index];
+    if (!cluster.contains(_smallZero)) continue;
+    if ('أإ'.contains(cluster[0]) || cluster.contains(_sukun)) {
+      clusters[index] =
+          cluster.replaceAll(_sukun, '').replaceAll(_smallZero, _tashilDot);
     }
   }
 
@@ -206,7 +232,55 @@ String _easternWord(String source) {
     clusters[index - 1] = clusters[index - 1].replaceAll(_fatha, '') + tanwin;
   }
 
+  for (var index = 0; index < clusters.length; index++) {
+    final cluster = clusters[index];
+    if (!cluster.contains(_highMeem)) continue;
+    if (cluster[0] == 'ا' && index > 0) {
+      // Iqlab of tanwin al-fath goes on the letter before the alif, like
+      // tanwin itself: أَبَداَۢ -> أَبَدَۢا.
+      clusters[index] = cluster.replaceAll(_fatha, '').replaceAll(_highMeem, '');
+      clusters[index - 1] =
+          '${clusters[index - 1].replaceAll(_fatha, '')}$_fatha$_highMeem';
+    } else if (cluster.contains(_kasra)) {
+      // ...and iqlab of tanwin al-kasr takes the low meem: جَدِيدِۭ.
+      clusters[index] = cluster.replaceAll(_highMeem, '\u06ED');
+    }
+  }
+
+  // A hamza after a ya or waw that has its own sukun or madda sits on a
+  // seat of its own: شَيۡـًٔا, خَطِيٓـَٔتِي. On the ya the marks would pile up.
+  for (var index = 0; index < clusters.length; index++) {
+    final cluster = clusters[index];
+    if (!'يىو'.contains(cluster[0])) continue;
+    final hamza = cluster.indexOf('\u0654');
+    if (hamza <= 1 ||
+        !cluster.substring(1, hamza).contains(RegExp('[\u0652\u0653\u06E1]'))) {
+      continue;
+    }
+    clusters[index] = cluster.substring(0, hamza);
+    clusters.insert(index + 1, '\u0640${cluster.substring(hamza)}');
+    index++;
+  }
+
   return clusters.join();
+}
+
+/// Letters that carry a madda in ordinary words. A madda on any other letter
+/// only occurs in the disjointed letters that open 29 surahs.
+const _maddaSeats = 'اأإآٱوؤيئىء';
+
+bool _isMuqattaat(List<String> clusters) => clusters.any(
+      (cluster) =>
+          cluster.contains('\u0653') &&
+          !_maddaSeats.contains(cluster[0]) &&
+          !cluster.contains(RegExp('[\u0670\u06E5\u06E6]')),
+    );
+
+String _bareMuqattaatLetter(String cluster) {
+  final base = 'أإ'.contains(cluster[0]) ? 'ا' : cluster[0];
+  final kept = cluster.substring(1).runes.where((mark) =>
+      mark == 0x0653 || mark == 0x06EA || (mark >= 0x06D6 && mark <= 0x06DC));
+  return base + String.fromCharCodes(kept);
 }
 
 List<String> _clusters(String word) {

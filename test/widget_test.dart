@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -66,6 +67,17 @@ Object _sampleTypeError() {
     return error;
   }
   throw StateError('Expected the sample cast to fail.');
+}
+
+/// Always takes the first choice, so random plan starts and mini-test rounds
+/// are predictable: the first eighth, three ayahs from each part's start.
+class FirstChoiceRandom implements math.Random {
+  @override
+  int nextInt(int max) => 0;
+  @override
+  double nextDouble() => 0;
+  @override
+  bool nextBool() => false;
 }
 
 class FakeRecognizer implements RecitationRecognizer {
@@ -906,7 +918,11 @@ void main() {
       (tester) async {
     final audio = FakeAudioCapture();
     await tester.pumpWidget(
-      HifdhApp(audioCapture: audio, recognizer: FakeRecognizer()),
+      HifdhApp(
+        audioCapture: audio,
+        recognizer: FakeRecognizer(),
+        random: FirstChoiceRandom(),
+      ),
     );
     await pumpQuranLoaded(tester);
 
@@ -970,12 +986,134 @@ void main() {
     expect(find.byKey(const Key('active-revision-plan-card')), findsOneWidget);
   });
 
+  testWidgets('a mini test runs rounds that end with «حسبك» and points',
+      (tester) async {
+    final spokenCues = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('thabbit/device_feedback'),
+      (call) async {
+        if (call.method == 'speakVoiceCue') spokenCues.add(call.arguments);
+        // A phone without an Arabic voice.
+        return call.method == 'vibrateMistake' ? true : false;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('thabbit/device_feedback'), null));
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(
+      HifdhApp(
+        audioCapture: audio,
+        // Al-Fatiha 1-2: the first round of hizb 1 with the first choice
+        // (a small surah gets rounds of two to three ayahs).
+        recognizer: FakeRecognizer(
+          transcript: 'الحمد لله رب العالمين الرحمن الرحيم ملك يوم الدين',
+        ),
+        random: FirstChoiceRandom(),
+      ),
+    );
+    await pumpQuranLoaded(tester);
+
+    await tester.tap(find.byKey(const Key('memorization-challenge-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('test-kind-mini')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('daily-session-1')), findsNothing);
+    expect(find.byKey(const Key('mini-rounds-3')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('start-mini-test')));
+    await tester.tap(find.byKey(const Key('start-mini-test')));
+    await tester.pumpAndSettle();
+
+    expect(audio.isRunning, isTrue);
+    // In the banner and on the round's intro card.
+    expect(find.byKey(const Key('mini-round-dots')), findsNWidgets(2));
+    expect(
+      find.textContaining('اختبار قصير • الجولة 1/3 • الفَاتِحة 1–2 • 0/6 كلمة'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('mini-round-intro')), findsOneWidget);
+
+    for (var attempt = 0;
+        attempt < 6 && find.byKey(const Key('mini-round-result')).evaluate().isEmpty;
+        attempt++) {
+      await emitInference(tester, audio);
+    }
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mini-round-result')), findsOneWidget);
+    expect(audio.isRunning, isFalse);
+    // A flawless first round: 2 ayahs x 10 + 15.
+    expect(find.text('+35'), findsOneWidget);
+    expect(spokenCues, [
+      {'text': 'حَسْبُكْ'},
+    ]);
+    // Without an Arabic voice the round says so instead of staying silent.
+    expect(find.byKey(const Key('voice-missing')), findsOneWidget);
+    expect(find.byKey(const Key('add-arabic-voice')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('mini-next-round')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('الجولة 2/3'), findsOneWidget);
+    expect(audio.isRunning, isTrue);
+
+    await tester.tap(find.byKey(const Key('cancel-memorization-challenge')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('active-challenge-banner')), findsNothing);
+  });
+
+  testWidgets('«حسبك» is said in the male voice the reader picks',
+      (tester) async {
+    final spoken = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('thabbit/device_feedback'),
+      (call) async {
+        switch (call.method) {
+          case 'listVoiceCues':
+            return [
+              {'id': 'ar-voice-m', 'gender': 'male'},
+              {'id': 'ar-voice-x', 'gender': 'unknown'},
+              {'id': 'ar-voice-f', 'gender': 'female'},
+            ];
+          case 'speakVoiceCue':
+            spoken.add(call.arguments);
+            return true;
+        }
+        return true;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('thabbit/device_feedback'), null));
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+
+    await tester.tap(find.byKey(const Key('memorization-challenge-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('test-kind-mini')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('voice-auto')), findsOneWidget);
+    expect(find.byKey(const Key('voice-ar-voice-m')), findsOneWidget);
+    expect(find.byKey(const Key('voice-ar-voice-x')), findsOneWidget);
+    // Voices the phone marks as female are not offered.
+    expect(find.byKey(const Key('voice-ar-voice-f')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const Key('voice-ar-voice-m')));
+    await tester.tap(find.byKey(const Key('voice-ar-voice-m')));
+    await tester.pumpAndSettle();
+    expect(spoken.last, {'text': 'حَسْبُكْ', 'voice': 'ar-voice-m'});
+    expect(
+      await SharedPreferencesAsync().getString('mini_test.voice.v1'),
+      'ar-voice-m',
+    );
+  });
+
   testWidgets('manual page navigation never cancels an active test',
       (tester) async {
     await tester.pumpWidget(
       HifdhApp(
         audioCapture: FakeAudioCapture(),
         recognizer: FakeRecognizer(),
+        random: FirstChoiceRandom(),
       ),
     );
     await pumpQuranLoaded(tester);
@@ -1351,8 +1489,14 @@ void main() {
     await jumpTo('95');
     final marker = find.byKey(const Key('ayah-marker-4-101'));
     expect(marker, findsOneWidget);
+    // The Eastern rosette paints its number and labels it for screen readers.
     expect(
-      find.descendant(of: marker, matching: find.text('101')),
+      find.descendant(
+        of: marker,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == '١٠١',
+        ),
+      ),
       findsOneWidget,
     );
     expect(tester.getSize(marker).width, greaterThanOrEqualTo(26));

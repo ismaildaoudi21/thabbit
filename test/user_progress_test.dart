@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quran_warsh_hifdh/core/progress/user_progress.dart';
 
@@ -113,7 +115,8 @@ void main() {
     expect(nextRevisionThumunId(plan: plan, sessions: attempts), 11);
   });
 
-  test('test sequence stops at the plan end instead of wrapping backwards', () {
+  test('after the last eighth of the range the plan continues from its first',
+      () {
     final plan = RevisionPlan(
       startHizb: 2,
       endHizb: 2,
@@ -128,7 +131,33 @@ void main() {
         thumunId: 16,
       ),
     ];
-    expect(nextRevisionThumunId(plan: plan, sessions: attempts), 16);
+    expect(nextRevisionThumunId(plan: plan, sessions: attempts), 9);
+  });
+
+  test('a new plan starts at a random eighth, then goes on in order', () {
+    final base = RevisionPlan(
+      startHizb: 2,
+      endHizb: 3,
+      difficulty: MemorizationDifficulty.medium,
+      dailySessions: 1,
+      createdAt: DateTime(2026, 8, 28, 9),
+    );
+    final starts = {
+      for (var seed = 0; seed < 60; seed++)
+        base.withRandomStart(math.Random(seed)).startThumunId!,
+    };
+    // Every start falls inside hizbs 2-3 (eighths 9-24), and they vary.
+    expect(starts.every((id) => id >= 9 && id <= 24), isTrue);
+    expect(starts.length, greaterThan(5));
+
+    final plan = base.withStartThumun(19);
+    expect(RevisionPlan.fromJson(plan.toJson()).startThumunId, 19);
+    expect(nextRevisionThumunId(plan: plan, sessions: const []), 19);
+    final attempts = [
+      session(id: 'a', day: DateTime(2026, 8, 28, 10), thumunId: 19),
+      session(id: 'b', day: DateTime(2026, 8, 28, 11), thumunId: 20),
+    ];
+    expect(nextRevisionThumunId(plan: plan, sessions: attempts), 21);
   });
 
   test('confirmed mistakes are counted per Quran word and sorted by recency',

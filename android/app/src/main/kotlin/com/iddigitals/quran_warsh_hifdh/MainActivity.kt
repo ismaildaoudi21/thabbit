@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var ctcEngine: LocalCtcEngine? = null
     private var ayahAudioPlayer: AyahAudioPlayer? = null
+    private var voiceCue: VoiceCue? = null
     companion object {
         private const val DEVICE_FEEDBACK_CHANNEL = "thabbit/device_feedback"
         private const val EXTERNAL_LINKS_CHANNEL = "thabbit/external_links"
@@ -27,6 +28,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         ctcEngine = LocalCtcEngine(applicationContext)
         ayahAudioPlayer = AyahAudioPlayer(applicationContext)
+        val cue = VoiceCue(applicationContext)
+        voiceCue = cue
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "thabbit/ayah_audio")
             .setMethodCallHandler { call, result -> ayahAudioPlayer?.handle(call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "thabbit/local_ctc")
@@ -35,11 +38,19 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             DEVICE_FEEDBACK_CHANNEL,
         ).setMethodCallHandler { call, result ->
-            if (call.method == "vibrateMistake") {
-                vibrateMistake()
-                result.success(true)
-            } else {
-                result.notImplemented()
+            when (call.method) {
+                "vibrateMistake" -> {
+                    vibrateMistake()
+                    result.success(true)
+                }
+                "prepareVoiceCue" -> cue.prepare { available -> result.success(available) }
+                "speakVoiceCue" -> cue.speak(
+                    call.argument<String>("text") ?: "حَسْبُكْ",
+                    call.argument<String>("voice"),
+                ) { spoken -> result.success(spoken) }
+                "listVoiceCues" -> cue.listVoices { voices -> result.success(voices) }
+                "openVoiceSettings" -> result.success(cue.openVoiceSettings())
+                else -> result.notImplemented()
             }
         }
         MethodChannel(
@@ -59,6 +70,8 @@ class MainActivity : FlutterActivity() {
         ctcEngine = null
         ayahAudioPlayer?.close()
         ayahAudioPlayer = null
+        voiceCue?.close()
+        voiceCue = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

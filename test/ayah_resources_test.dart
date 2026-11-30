@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quran_warsh_hifdh/core/audio/ayah_audio.dart';
 import 'package:quran_warsh_hifdh/core/quran/ayah_resources.dart';
+import 'package:quran_warsh_hifdh/core/quran/mushaf_script.dart';
 import 'package:quran_warsh_hifdh/core/quran/warsh_quran.dart';
 import 'package:quran_warsh_hifdh/features/reader/ayah_details_screen.dart';
 import 'package:quran_warsh_hifdh/features/reader/quran_search_screen.dart';
@@ -33,6 +34,10 @@ void main() {
   setUp(() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
+    // These tests check navigation against the source (Maghribi) text.
+    MushafScriptSetting.notifier.value = MushafScript.maghribi;
+    addTearDown(() => MushafScriptSetting.notifier.value =
+        MushafScriptSetting.defaultScript);
     calls.clear();
     saved.clear();
     state = 'stopped';

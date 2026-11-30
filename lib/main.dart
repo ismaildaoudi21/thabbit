@@ -10,7 +10,9 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'core/audio/audio_capture.dart';
 import 'core/audio/audio_frame.dart';
 import 'core/audio/record_audio_capture.dart';
+import 'core/audio/voice_cue.dart';
 import 'core/progress/daily_goals.dart';
+import 'core/progress/mini_test.dart';
 import 'core/progress/user_progress.dart';
 import 'core/quran/mushaf_script.dart';
 import 'core/quran/warsh_quran.dart';
@@ -51,11 +53,15 @@ class HifdhApp extends StatefulWidget {
     this.audioCapture,
     this.recognizer,
     this.reminderScheduler,
+    this.random,
   });
 
   final AudioCapture? audioCapture;
   final RecitationRecognizer? recognizer;
   final ReminderScheduler? reminderScheduler;
+
+  /// Source of the random plan starts and mini-test rounds (tests pin it).
+  final math.Random? random;
 
   @override
   State<HifdhApp> createState() => _HifdhAppState();
@@ -121,6 +127,7 @@ class _HifdhAppState extends State<HifdhApp> {
         audioCapture: widget.audioCapture,
         recognizer: widget.recognizer,
         reminderScheduler: widget.reminderScheduler,
+        random: widget.random,
         isDarkMode: _themeMode == ThemeMode.dark,
         onDarkModeChanged: (enabled) {
           setState(
@@ -605,26 +612,31 @@ class _MushafNavigationTarget {
 
 class _MemorizationChallenge {
   const _MemorizationChallenge({
-    required this.plan,
-    required this.thumunId,
+    required this.difficulty,
     required this.startLabel,
     required this.endLabel,
     required this.pageRanges,
     required this.targetWordCount,
     required this.promptPageIndex,
     required this.promptWordIndices,
+    this.plan,
+    this.thumunId,
+    this.miniRound,
   });
 
-  final RevisionPlan plan;
-  final int thumunId;
+  /// The revision plan and eighth of a plan test; null in a mini test.
+  final RevisionPlan? plan;
+  final int? thumunId;
+
+  /// Which round of the running mini test this is; null in a plan test.
+  final int? miniRound;
+  final MemorizationDifficulty difficulty;
   final String startLabel;
   final String endLabel;
   final Map<int, ({int start, int end})> pageRanges;
   final int targetWordCount;
   final int promptPageIndex;
   final List<int> promptWordIndices;
-
-  MemorizationDifficulty get difficulty => plan.difficulty;
 
   ({int start, int end})? rangeForPage(int pageIndex) => pageRanges[pageIndex];
 
@@ -635,12 +647,29 @@ class _MemorizationChallenge {
   }
 }
 
+/// A mini test in progress: its rounds and how each one went.
+class _MiniTestRun {
+  _MiniTestRun({required this.setup, required this.rounds});
+
+  final MiniTestSetup setup;
+  final List<MiniTestRound> rounds;
+  final List<MiniTestRoundResult> results = [];
+  int combo = 0;
+  int bestCombo = 0;
+  int points = 0;
+
+  /// The round being recited (or the next one, between rounds).
+  int get roundIndex => results.length;
+  bool get finished => results.length >= rounds.length;
+}
+
 class RecitationScreen extends StatefulWidget {
   const RecitationScreen({
     super.key,
     this.audioCapture,
     this.recognizer,
     this.reminderScheduler,
+    this.random,
     this.isDarkMode = false,
     this.onDarkModeChanged,
   });
@@ -648,6 +677,7 @@ class RecitationScreen extends StatefulWidget {
   final AudioCapture? audioCapture;
   final RecitationRecognizer? recognizer;
   final ReminderScheduler? reminderScheduler;
+  final math.Random? random;
   final bool isDarkMode;
   final ValueChanged<bool>? onDarkModeChanged;
 
@@ -701,6 +731,12 @@ class _RecitationScreenState extends State<RecitationScreen>
   _MemorizationChallenge? _challenge;
   bool _challengeCompleting = false;
   int? _challengePageTransitionTarget;
+  _MiniTestRun? _miniTest;
+  MiniTestSetup? _lastMiniTestSetup;
+  _MiniRoundIntro? _roundIntro;
+  Timer? _roundIntroTimer;
+  final VoiceCue _voiceCue = const VoiceCue();
+  late final math.Random _random = widget.random ?? math.Random();
   int? _alreadyAppliedPageTransitionTarget;
   bool _revisionPageCompleting = false;
   bool _firstUseHelpScheduled = false;
@@ -750,8 +786,7 @@ class _RecitationScreenState extends State<RecitationScreen>
     if (mounted) setState(() {});
   }
 
-  String _streakBadgeToken(int streak) =>
-      '${dayKey(DateTime.now())}:$streak';
+  String _streakBadgeToken(int streak) => '${dayKey(DateTime.now())}:$streak';
 
   /// The streak shown on the progress button, until the user has seen it.
   /// It returns the next day, or when the streak grows.
@@ -1596,20 +1631,22 @@ class _RecitationScreenState extends State<RecitationScreen>
     return _userProgress;
   }
 
-  Future<void> _startMemorizationChallenge() async {
+  Future<void> _startMemorizationChallenge({bool miniTest = false}) async {
     final quran = _quran;
     final navigation = _navigation;
     if (_words.isEmpty || _busy || quran == null || navigation == null) return;
-    final plan = await showModalBottomSheet<RevisionPlan>(
+    final choice = await showModalBottomSheet<Object>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (context) => _RevisionPlanBuilder(
         initialPlan: _userProgress.activePlan,
+        initialMiniTest: miniTest,
+        initialMiniTestSetup: _lastMiniTestSetup,
       ),
     );
-    if (plan == null || !mounted) return;
+    if (choice == null || !mounted) return;
 
     if (_state == SessionState.listening) {
       await _pauseCapture();
@@ -1618,11 +1655,22 @@ class _RecitationScreenState extends State<RecitationScreen>
     }
     if (!mounted) return;
 
+    if (choice is MiniTestSetup) {
+      await _startMiniTest(choice);
+      return;
+    }
+    final plan = choice as RevisionPlan;
+    _miniTest = null;
     final previousPlan = _userProgress.activePlan;
-    final effectivePlan = previousPlan != null &&
+    var effectivePlan = previousPlan != null &&
             hasSameRevisionPlanConfiguration(previousPlan, plan)
         ? previousPlan
         : plan;
+    // A plan starts at a random eighth of its range (plans saved before this
+    // get one too), then moves on in order from there.
+    if (effectivePlan.startThumunId == null) {
+      effectivePlan = effectivePlan.withRandomStart(_random);
+    }
     setState(() => _userProgress = _userProgress.withPlan(effectivePlan));
     await _persistProgress();
 
@@ -1631,13 +1679,42 @@ class _RecitationScreenState extends State<RecitationScreen>
       sessions: _userProgress.sessions,
     );
     final startBoundary = navigation.positions[selectedThumunId - 1];
-    final endAyahId = startBoundary.id < navigation.positions.length
-        ? navigation.positions[startBoundary.id].startAyahId
-        : quran.ayahCount + 1;
     final endBoundary = startBoundary.id < navigation.positions.length
         ? navigation.positions[startBoundary.id]
         : null;
+    final startLabel =
+        '${quran.surahs[startBoundary.surah - 1].nameArabic} ${startBoundary.ayah}';
+    final endLabel = endBoundary == null
+        ? 'آخر القرآن'
+        : '${quran.surahs[endBoundary.surah - 1].nameArabic} ${endBoundary.ayah}';
+    await _launchChallenge(
+      startAyahId: startBoundary.startAyahId,
+      endAyahId: endBoundary?.startAyahId ?? quran.ayahCount + 1,
+      difficulty: effectivePlan.difficulty,
+      plan: effectivePlan,
+      thumunId: startBoundary.id,
+      startLabel: startLabel,
+      endLabel: endLabel,
+      announcement:
+          'اختبار ثمن ${_arabicNumber(startBoundary.id)}: من $startLabel إلى $endLabel',
+    );
+  }
 
+  /// Hides the text from [startAyahId] up to (not including) [endAyahId],
+  /// opens its first page, shows the opening words and starts listening.
+  Future<bool> _launchChallenge({
+    required int startAyahId,
+    required int endAyahId,
+    required MemorizationDifficulty difficulty,
+    required String startLabel,
+    required String endLabel,
+    String? announcement,
+    RevisionPlan? plan,
+    int? thumunId,
+    int? miniRound,
+  }) async {
+    final quran = _quran;
+    if (quran == null) return false;
     final surahOffsets = <int>[0];
     for (final surah in quran.surahs) {
       surahOffsets.add(surahOffsets.last + surah.ayahCount);
@@ -1657,7 +1734,7 @@ class _RecitationScreenState extends State<RecitationScreen>
       var end = -1;
       for (var wordIndex = 0; wordIndex < words.length; wordIndex++) {
         final ayahId = globalAyahId(words[wordIndex]);
-        if (ayahId >= startBoundary.startAyahId && ayahId < endAyahId) {
+        if (ayahId >= startAyahId && ayahId < endAyahId) {
           if (start < 0) start = wordIndex;
           end = wordIndex + 1;
         }
@@ -1667,14 +1744,14 @@ class _RecitationScreenState extends State<RecitationScreen>
         targetWordCount += end - start;
       }
     }
-    if (pageRanges.isEmpty || targetWordCount == 0) return;
+    if (pageRanges.isEmpty || targetWordCount == 0) return false;
     final firstPageIndex = pageRanges.keys.first;
     await _changePage(firstPageIndex);
     if (_pageController.hasClients) {
       _challengePageTransitionTarget = firstPageIndex;
       _jumpPageControllerAfterApplyingPage(firstPageIndex);
     }
-    if (!mounted) return;
+    if (!mounted) return false;
 
     final firstRange = pageRanges[firstPageIndex]!;
     final firstPageWords = _pages[firstPageIndex].words;
@@ -1690,13 +1767,12 @@ class _RecitationScreenState extends State<RecitationScreen>
       promptWordIndices.add(index);
     }
     final challenge = _MemorizationChallenge(
-      plan: effectivePlan,
-      thumunId: startBoundary.id,
-      startLabel:
-          '${quran.surahs[startBoundary.surah - 1].nameArabic} ${startBoundary.ayah}',
-      endLabel: endBoundary == null
-          ? 'آخر القرآن'
-          : '${quran.surahs[endBoundary.surah - 1].nameArabic} ${endBoundary.ayah}',
+      plan: plan,
+      thumunId: thumunId,
+      miniRound: miniRound,
+      difficulty: difficulty,
+      startLabel: startLabel,
+      endLabel: endLabel,
       pageRanges: Map.unmodifiable(pageRanges),
       targetWordCount: targetWordCount,
       promptPageIndex: firstPageIndex,
@@ -1724,15 +1800,182 @@ class _RecitationScreenState extends State<RecitationScreen>
       startWordIndex: firstRange.start,
     );
     _recognitionBuffer.reset();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'اختبار ثمن ${_arabicNumber(startBoundary.id)}: من ${challenge.startLabel} إلى ${challenge.endLabel}',
-          textDirection: TextDirection.rtl,
+    if (announcement != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(announcement, textDirection: TextDirection.rtl),
         ),
+      );
+    }
+    await _startCapture();
+    return true;
+  }
+
+  /// Plans the rounds of a mini test over the chosen hizbs and starts the
+  /// first one.
+  Future<void> _startMiniTest(MiniTestSetup setup) async {
+    final quran = _quran;
+    final navigation = _navigation;
+    if (quran == null || navigation == null) return;
+    _lastMiniTestSetup = setup;
+    final positions = navigation.positions;
+    final firstThumun = (setup.startHizb - 1) * 8;
+    final afterLastThumun = setup.endHizb * 8;
+    final startAyahId = positions[firstThumun].startAyahId;
+    final endAyahId = afterLastThumun < positions.length
+        ? positions[afterLastThumun].startAyahId
+        : quran.ayahCount + 1;
+    final ayahs = <MiniTestAyah>[];
+    var globalId = 0;
+    for (final surah in quran.surahs) {
+      for (final ayah in surah.ayahs) {
+        globalId++;
+        if (globalId >= startAyahId && globalId < endAyahId) {
+          ayahs.add(MiniTestAyah(
+            globalId: globalId,
+            surah: surah.number,
+            ayah: ayah.number,
+            wordCount: ayah.words.length,
+            surahAyahCount: surah.ayahCount,
+          ));
+        }
+      }
+    }
+    final rounds = planMiniTestRounds(
+      ayahs: ayahs,
+      rounds: setup.rounds,
+      random: _random,
+    );
+    if (rounds.isEmpty) return;
+    _miniTest = _MiniTestRun(setup: setup, rounds: rounds);
+    if (setup.speakHasbuk) unawaited(_voiceCue.prepare());
+    await _startMiniTestRound();
+  }
+
+  Future<void> _startMiniTestRound() async {
+    final run = _miniTest;
+    final quran = _quran;
+    if (run == null || quran == null || run.finished) return;
+    final round = run.rounds[run.roundIndex];
+    final surahName = quran.surahs[round.surah - 1].nameArabic;
+    final launched = await _launchChallenge(
+      startAyahId: round.startAyahId,
+      endAyahId: round.endAyahId + 1,
+      difficulty: run.setup.difficulty,
+      miniRound: run.roundIndex,
+      startLabel: '$surahName ${_arabicNumber(round.firstAyah)}',
+      endLabel: '$surahName ${_arabicNumber(round.lastAyah)}',
+    );
+    if (!mounted || !identical(_miniTest, run)) return;
+    if (!launched) {
+      setState(() => _miniTest = null);
+      return;
+    }
+    _roundIntroTimer?.cancel();
+    setState(() => _roundIntro = _MiniRoundIntro(
+          index: run.roundIndex,
+          total: run.rounds.length,
+          results: List.of(run.results),
+          surahName: surahName,
+          round: round,
+        ));
+    _roundIntroTimer = Timer(const Duration(milliseconds: 3200), () {
+      if (mounted) setState(() => _roundIntro = null);
+    });
+  }
+
+  /// The teacher's «حسبك»: the round ends, its points are shown and the
+  /// next round waits for the reader.
+  Future<void> _completeMiniTestRound(RevisionSessionRecord record) async {
+    final run = _miniTest;
+    if (run == null || run.finished) return;
+    final spoken = run.setup.speakHasbuk
+        ? Future<bool>.delayed(
+            const Duration(milliseconds: 250),
+            () => _voiceCue.speak(
+              VoiceCue.hasbuk,
+              voiceId: run.setup.voiceId,
+            ),
+          )
+        : null;
+    unawaited(HapticFeedback.mediumImpact());
+    final round = run.rounds[run.roundIndex];
+    final result = MiniTestRoundResult(
+      ayahs: round.ayahCount,
+      words: record.targetWords,
+      mistakes: record.mistakeCount,
+      hints: record.hintsUsed,
+    );
+    run.combo = result.flawless ? run.combo + 1 : 0;
+    run.bestCombo = math.max(run.bestCombo, run.combo);
+    final gained = miniTestRoundPoints(result, combo: run.combo);
+    run.points += gained;
+    run.results.add(result);
+    _roundIntroTimer?.cancel();
+    setState(() {
+      _challenge = null;
+      _challengeCompleting = false;
+      _roundIntro = null;
+      _hideVerses = false;
+      _revealTargetWord = false;
+      _revealTargetAyah = false;
+    });
+    String? nextLabel;
+    if (!run.finished) {
+      final next = run.rounds[run.roundIndex];
+      nextLabel =
+          'سورة ${_quran!.surahs[next.surah - 1].nameArabic} • ${_arabicNumber(next.firstAyah)}–${_arabicNumber(next.lastAyah)}';
+    }
+    final keepGoing = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _MiniRoundDialog(
+        run: run,
+        result: result,
+        gained: gained,
+        spoken: spoken,
+        nextLabel: nextLabel,
+        onAddVoice: () => unawaited(_voiceCue.openVoiceSettings()),
       ),
     );
-    await _startCapture();
+    if (!mounted || !identical(_miniTest, run)) return;
+    if (keepGoing == true && !run.finished) {
+      await _startMiniTestRound();
+    } else {
+      await _finishMiniTest(run);
+    }
+  }
+
+  Future<void> _finishMiniTest(_MiniTestRun run) async {
+    setState(() => _miniTest = null);
+    if (run.results.isEmpty) return;
+    final store = MiniTestStatsStore();
+    final before = await store.load();
+    final after = before.addTest(
+      points: run.points,
+      flawless: run.results.where((result) => result.flawless).length,
+    );
+    await store.save(after);
+    if (!mounted) return;
+    final again = await showDialog<bool>(
+      context: context,
+      builder: (context) =>
+          _MiniTestResultDialog(run: run, before: before, after: after),
+    );
+    if (again == true && mounted) {
+      await _startMemorizationChallenge(miniTest: true);
+    }
+  }
+
+  String _challengeBannerText(_MemorizationChallenge challenge) {
+    final words =
+        '${_arabicNumber(_acceptedChallengeWords(challenge))}/${_arabicNumber(challenge.targetWordCount)} كلمة';
+    final run = _miniTest;
+    final round = challenge.miniRound;
+    if (round == null || run == null) {
+      return 'اختبار ثمن ${_arabicNumber(challenge.thumunId ?? 0)} • ${challenge.difficulty.arabicLabel} • $words';
+    }
+    return 'اختبار قصير • الجولة ${_arabicNumber(round + 1)}/${_arabicNumber(run.rounds.length)} • ${challenge.startLabel}–${_arabicNumber(run.rounds[round].lastAyah)} • $words • ${_arabicNumber(run.points)} نقطة';
   }
 
   Future<void> _completeMemorizationChallenge() async {
@@ -1740,6 +1983,10 @@ class _RecitationScreenState extends State<RecitationScreen>
     if (challenge == null || _activeSessionStartedAt == null) return;
     final record = await _pauseCapture(completed: true);
     if (!mounted || record == null) return;
+    if (challenge.miniRound != null) {
+      await _completeMiniTestRound(record);
+      return;
+    }
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1802,6 +2049,8 @@ class _RecitationScreenState extends State<RecitationScreen>
     setState(() {
       _challenge = null;
       _challengeCompleting = false;
+      _miniTest = null;
+      _roundIntro = null;
       _hideVerses = false;
       _revealTargetWord = false;
       _revealTargetAyah = false;
@@ -2407,6 +2656,7 @@ class _RecitationScreenState extends State<RecitationScreen>
     WidgetsBinding.instance.removeObserver(this);
     MushafScriptSetting.notifier.removeListener(_onScriptChanged);
     _celebrationTimer?.cancel();
+    _roundIntroTimer?.cancel();
     _warmTimer?.cancel();
     _pageController.dispose();
     unawaited(_audioSubscription?.cancel());
@@ -3105,33 +3355,33 @@ class _RecitationScreenState extends State<RecitationScreen>
           );
         }
 
-        Widget surahHeading(_RecitationPageSection section) => _script ==
-                MushafScript.mashriqi
-            ? _EasternSurahBanner(
-                name: section.surah.nameArabic,
-                order: _script.number(section.surah.number),
-                ayahCount: _script.number(section.surah.ayahCount),
-                isDark: isDark,
-              )
-            : Row(
-              children: [
-                Expanded(child: Divider(color: dividerColor)),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Text(
-                    'سُورَةُ ${section.surah.nameArabic}',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'KFGQPCWarsh',
-                      color: textColor,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Expanded(child: Divider(color: dividerColor)),
-              ],
-            );
+        Widget surahHeading(_RecitationPageSection section) =>
+            _script == MushafScript.mashriqi
+                ? _EasternSurahBanner(
+                    name: section.surah.nameArabic,
+                    order: _script.number(section.surah.number),
+                    ayahCount: _script.number(section.surah.ayahCount),
+                    isDark: isDark,
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: Divider(color: dividerColor)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          'سُورَةُ ${section.surah.nameArabic}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'KFGQPCWarsh',
+                            color: textColor,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Expanded(child: Divider(color: dividerColor)),
+                    ],
+                  );
 
         Widget basmala(_RecitationPageSection section) => Text(
               _script.text(
@@ -3205,7 +3455,8 @@ class _RecitationScreenState extends State<RecitationScreen>
           for (var lineIndex = 0;
               lineIndex < layout.lines.length;
               lineIndex++) {
-            fixedLines.add(mushafLine(section, lineIndex, layout.lines[lineIndex]));
+            fixedLines
+                .add(mushafLine(section, lineIndex, layout.lines[lineIndex]));
           }
         }
 
@@ -3288,11 +3539,30 @@ class _RecitationScreenState extends State<RecitationScreen>
                       ),
                     ),
                   )
-                : Column(
-                    key: Key('fixed-mushaf-lines-${page.label}'),
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: fixedLines,
+                // The lines spread over the page; on a short screen (or with
+                // a test's banner and hint buttons) the page scales down
+                // instead of overflowing.
+                : LayoutBuilder(
+                    builder: (context, box) => FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.topCenter,
+                      child: SizedBox(
+                        width: contentWidth,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight:
+                                box.maxHeight.isFinite ? box.maxHeight : 0,
+                          ),
+                          child: Column(
+                            key: Key('fixed-mushaf-lines-${page.label}'),
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: fixedLines,
+                          ),
+                        ),
+                      ),
+                    ),
                   );
 
         final content = SizedBox(
@@ -3497,31 +3767,61 @@ class _RecitationScreenState extends State<RecitationScreen>
                     children: [
                       Positioned.fill(
                         child: _pages.isEmpty
-                      ? Center(
-                          child: CircularProgressIndicator(color: primary),
-                        )
-                      : PageView.builder(
-                          key: const Key('quran-page-view'),
-                          controller: _pageController,
-                          reverse: true,
-                          itemCount: _pages.length,
-                          onPageChanged: (index) {
-                            final pageWasAlreadyApplied =
-                                _alreadyAppliedPageTransitionTarget == index;
-                            _alreadyAppliedPageTransitionTarget = null;
-                            final preserveChallenge =
-                                _challengePageTransitionTarget == index;
-                            _challengePageTransitionTarget = null;
-                            if (pageWasAlreadyApplied) return;
-                            unawaited(
-                              _changePage(
-                                index,
-                                preserveChallenge: preserveChallenge,
+                            ? Center(
+                                child:
+                                    CircularProgressIndicator(color: primary),
+                              )
+                            : PageView.builder(
+                                key: const Key('quran-page-view'),
+                                controller: _pageController,
+                                reverse: true,
+                                itemCount: _pages.length,
+                                onPageChanged: (index) {
+                                  final pageWasAlreadyApplied =
+                                      _alreadyAppliedPageTransitionTarget ==
+                                          index;
+                                  _alreadyAppliedPageTransitionTarget = null;
+                                  final preserveChallenge =
+                                      _challengePageTransitionTarget == index;
+                                  _challengePageTransitionTarget = null;
+                                  if (pageWasAlreadyApplied) return;
+                                  unawaited(
+                                    _changePage(
+                                      index,
+                                      preserveChallenge: preserveChallenge,
+                                    ),
+                                  );
+                                },
+                                itemBuilder: (context, index) =>
+                                    _buildMushafPage(
+                                        context, _pages[index], index),
                               ),
-                            );
-                          },
-                          itemBuilder: (context, index) =>
-                              _buildMushafPage(context, _pages[index], index),
+                      ),
+                      Positioned(
+                        top: 18,
+                        left: 22,
+                        right: 22,
+                        child: IgnorePointer(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 380),
+                            switchInCurve: Curves.easeOutBack,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                              opacity: animation,
+                              child: ScaleTransition(
+                                scale: Tween(begin: .85, end: 1.0)
+                                    .animate(animation),
+                                child: child,
+                              ),
+                            ),
+                            child: _roundIntro == null
+                                ? const SizedBox.shrink()
+                                : _MiniRoundIntroCard(
+                                    key: ValueKey(_roundIntro!.index),
+                                    intro: _roundIntro!,
+                                  ),
+                          ),
                         ),
                       ),
                       Positioned(
@@ -3577,9 +3877,16 @@ class _RecitationScreenState extends State<RecitationScreen>
                               iconSize: 17,
                               icon: const Icon(Icons.close_rounded),
                             ),
+                            if (_miniTest case final run?
+                                when challenge.miniRound != null)
+                              _MiniRoundDots(
+                                total: run.rounds.length,
+                                results: run.results,
+                                size: 13,
+                              ),
                             Expanded(
                               child: Text(
-                                'اختبار ثمن ${_arabicNumber(challenge.thumunId)} • ${challenge.difficulty.arabicLabel} • ${_arabicNumber(_acceptedChallengeWords(challenge))}/${_arabicNumber(challenge.targetWordCount)} كلمة',
+                                _challengeBannerText(challenge),
                                 textAlign: TextAlign.center,
                                 textDirection: TextDirection.rtl,
                                 style: TextStyle(
@@ -3911,9 +4218,15 @@ class _MicrophoneStatusCard extends StatelessWidget {
 }
 
 class _RevisionPlanBuilder extends StatefulWidget {
-  const _RevisionPlanBuilder({this.initialPlan});
+  const _RevisionPlanBuilder({
+    this.initialPlan,
+    this.initialMiniTest = false,
+    this.initialMiniTestSetup,
+  });
 
   final RevisionPlan? initialPlan;
+  final bool initialMiniTest;
+  final MiniTestSetup? initialMiniTestSetup;
 
   @override
   State<_RevisionPlanBuilder> createState() => _RevisionPlanBuilderState();
@@ -3924,6 +4237,42 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
   late int _endHizb;
   late int _dailySessions;
   late MemorizationDifficulty _difficulty;
+  late bool _miniTest;
+  late int _rounds;
+  late bool _speakHasbuk;
+  bool? _voiceWorks;
+  List<VoiceOption> _voices = const [];
+  String? _voiceId;
+  static const _voicePreferenceKey = 'mini_test.voice.v1';
+
+  /// The phone's Arabic voices, without those it marks as female.
+  Future<void> _loadVoices() async {
+    String? saved;
+    try {
+      saved = await SharedPreferencesAsync().getString(_voicePreferenceKey);
+    } catch (_) {}
+    final voices = await const VoiceCue().voices();
+    if (!mounted) return;
+    setState(() {
+      _voices = voices.where((voice) => !voice.isFemale).toList();
+      _voiceId = _voices.any((voice) => voice.id == saved) ? saved : null;
+    });
+  }
+
+  Future<void> _chooseVoice(String? voiceId) async {
+    setState(() => _voiceId = voiceId);
+    try {
+      final preferences = SharedPreferencesAsync();
+      if (voiceId == null) {
+        await preferences.remove(_voicePreferenceKey);
+      } else {
+        await preferences.setString(_voicePreferenceKey, voiceId);
+      }
+    } catch (_) {}
+    final works =
+        await const VoiceCue().speak(VoiceCue.hasbuk, voiceId: voiceId);
+    if (mounted) setState(() => _voiceWorks = works);
+  }
 
   @override
   void initState() {
@@ -3933,6 +4282,16 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
     _endHizb = plan?.endHizb ?? 1;
     _dailySessions = plan?.dailySessions ?? 1;
     _difficulty = plan?.difficulty ?? MemorizationDifficulty.medium;
+    _miniTest = widget.initialMiniTest;
+    unawaited(_loadVoices());
+    final mini = widget.initialMiniTestSetup;
+    _rounds = mini?.rounds ?? 3;
+    _speakHasbuk = mini?.speakHasbuk ?? true;
+    if (mini != null && _miniTest) {
+      _startHizb = mini.startHizb;
+      _endHizb = mini.endHizb;
+      _difficulty = mini.difficulty;
+    }
   }
 
   @override
@@ -3949,15 +4308,38 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
               const Center(
                 child: _ThabbitBrandTitle(logoSize: 38, fontSize: 21),
               ),
-              const SizedBox(height: 8),
-              const Text(
-                'خطة المراجعة',
+              const SizedBox(height: 10),
+              SegmentedButton<bool>(
+                key: const Key('test-kind'),
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.menu_book_rounded),
+                    label: Text('ثمن كامل', key: Key('test-kind-plan')),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.bolt_rounded),
+                    label: Text('اختبار قصير', key: Key('test-kind-mini')),
+                  ),
+                ],
+                selected: {_miniTest},
+                onSelectionChanged: (selection) =>
+                    setState(() => _miniTest = selection.first),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _miniTest ? 'اختبار قصير' : 'خطة المراجعة',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 4),
               Text(
-                'اختر نطاق الأحزاب. كل اختبار يختار ثمناً كاملاً تقريباً من هذا النطاق.',
+                _miniTest
+                    ? 'من 3 إلى 5 جولات. في كل جولة تتلو من حفظك من 3 إلى 7 آيات متتالية من موضع عشوائي، والمواضع تتقدم من أول النطاق إلى آخره. في نهاية كل جولة تسمع «حسبك» وتجمع النقاط.'
+                    : 'اختر نطاق الأحزاب. يبدأ أول اختبار من ثمن عشوائي فيه، ثم تتابع الأثمان بالترتيب، وبعد آخرها تعود إلى أوله.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -4049,37 +4431,148 @@ class _RevisionPlanBuilderState extends State<_RevisionPlanBuilder> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text('الهدف اليومي',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 7),
-              Wrap(
-                spacing: 7,
-                children: [
-                  for (final count in const [1, 2, 3])
-                    ChoiceChip(
-                      key: Key('daily-session-$count'),
-                      label: Text('${_arabicNumber(count)} اختبار'),
-                      selected: _dailySessions == count,
-                      onSelected: (_) => setState(() => _dailySessions = count),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                key: const Key('save-revision-plan'),
-                onPressed: () => Navigator.pop(
-                  context,
-                  RevisionPlan(
-                    startHizb: _startHizb,
-                    endHizb: _endHizb,
-                    difficulty: _difficulty,
-                    dailySessions: _dailySessions,
-                    createdAt: DateTime.now(),
-                  ),
+              if (_miniTest) ...[
+                const Text('عدد الجولات',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 7,
+                  children: [
+                    for (final count in const [3, 4, 5])
+                      ChoiceChip(
+                        key: Key('mini-rounds-$count'),
+                        label: Text('${_arabicNumber(count)} جولات'),
+                        selected: _rounds == count,
+                        onSelected: (_) => setState(() => _rounds = count),
+                      ),
+                  ],
                 ),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('حفظ الخطة وبدء الاختبار'),
-              ),
+                SwitchListTile(
+                  key: const Key('mini-voice'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('صوت «حسبك» في نهاية الجولة'),
+                  subtitle: const Text('بالصوت العربي المدمج في الهاتف'),
+                  value: _speakHasbuk,
+                  onChanged: (value) => setState(() => _speakHasbuk = value),
+                ),
+                if (_speakHasbuk)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      key: const Key('mini-voice-test'),
+                      onPressed: () async {
+                        final works = await const VoiceCue()
+                            .speak(VoiceCue.hasbuk, voiceId: _voiceId);
+                        if (mounted) setState(() => _voiceWorks = works);
+                      },
+                      icon: const Icon(Icons.volume_up_rounded),
+                      label: const Text('تجربة الصوت'),
+                    ),
+                  ),
+                if (_speakHasbuk && _voices.length > 1) ...[
+                  const Text(
+                    'الصوت',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: [
+                      ChoiceChip(
+                        key: const Key('voice-auto'),
+                        avatar: const Icon(Icons.man_rounded, size: 18),
+                        label: const Text('تلقائي (رجل)'),
+                        selected: _voiceId == null,
+                        onSelected: (_) => unawaited(_chooseVoice(null)),
+                      ),
+                      for (final (index, voice) in _voices.indexed)
+                        ChoiceChip(
+                          key: Key('voice-${voice.id}'),
+                          avatar: Icon(
+                            voice.isMale
+                                ? Icons.man_rounded
+                                : Icons.record_voice_over_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            voice.isMale
+                                ? 'رجل ${_arabicNumber(index + 1)}'
+                                : 'صوت ${_arabicNumber(index + 1)}',
+                          ),
+                          selected: _voiceId == voice.id,
+                          onSelected: (_) => unawaited(_chooseVoice(voice.id)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'اضغط على صوت لتسمعه، واختر صوت الرجل الذي يعجبك.',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                if (_speakHasbuk && _voiceWorks == false)
+                  _VoiceMissingNote(
+                    onAddVoice: () => unawaited(
+                      const VoiceCue().openVoiceSettings(),
+                    ),
+                  ),
+              ] else ...[
+                const Text('الهدف اليومي',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 7,
+                  children: [
+                    for (final count in const [1, 2, 3])
+                      ChoiceChip(
+                        key: Key('daily-session-$count'),
+                        label: Text('${_arabicNumber(count)} اختبار'),
+                        selected: _dailySessions == count,
+                        onSelected: (_) =>
+                            setState(() => _dailySessions = count),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 18),
+              if (_miniTest)
+                FilledButton.icon(
+                  key: const Key('start-mini-test'),
+                  onPressed: () => Navigator.pop(
+                    context,
+                    MiniTestSetup(
+                      startHizb: _startHizb,
+                      endHizb: _endHizb,
+                      difficulty: _difficulty,
+                      rounds: _rounds,
+                      speakHasbuk: _speakHasbuk,
+                      voiceId: _voiceId,
+                    ),
+                  ),
+                  icon: const Icon(Icons.bolt_rounded),
+                  label: const Text('ابدأ الاختبار القصير'),
+                )
+              else
+                FilledButton.icon(
+                  key: const Key('save-revision-plan'),
+                  onPressed: () => Navigator.pop(
+                    context,
+                    RevisionPlan(
+                      startHizb: _startHizb,
+                      endHizb: _endHizb,
+                      difficulty: _difficulty,
+                      dailySessions: _dailySessions,
+                      createdAt: DateTime.now(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('حفظ الخطة وبدء الاختبار'),
+                ),
             ],
           ),
         ),
@@ -4830,8 +5323,9 @@ class _WordChip extends StatelessWidget {
               ),
             ),
           ),
-          if (showAyah && word.ayah != null && script == MushafScript.mashriqi)
-            ...[
+          if (showAyah &&
+              word.ayah != null &&
+              script == MushafScript.mashriqi) ...[
             const SizedBox(width: 3),
             _AyahRosette(
               key: Key('ayah-marker-${word.surah}-${word.ayah}'),
@@ -5173,6 +5667,986 @@ class _EasternSurahBanner extends StatelessWidget {
             ),
           ),
           medallion('آياتها', ayahCount),
+        ],
+      ),
+    );
+  }
+}
+
+/// Rounds of a mini test: a star for a flawless round, a tick for a
+/// finished one, a ring for those still to come.
+class _MiniRoundDots extends StatelessWidget {
+  const _MiniRoundDots({
+    required this.total,
+    required this.results,
+    this.size = 22,
+    this.onDark = false,
+  });
+
+  final int total;
+  final List<MiniTestRoundResult> results;
+  final double size;
+  final bool onDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final done = onDark ? Colors.white : scheme.primary;
+    final todo = onDark ? Colors.white54 : scheme.outline;
+    return Row(
+      key: const Key('mini-round-dots'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var index = 0; index < total; index++)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: size / 8),
+            child: index < results.length
+                ? Icon(
+                    results[index].flawless
+                        ? Icons.star_rounded
+                        : Icons.check_circle_rounded,
+                    size: size,
+                    color: results[index].flawless ? _cardGold : done,
+                  )
+                : Icon(Icons.circle_outlined, size: size, color: todo),
+          ),
+      ],
+    );
+  }
+}
+
+/// «آية», «آيتان», «3 آيات»… as Arabic counts them.
+String _ayahCountLabel(int count) => switch (count) {
+      1 => 'آية واحدة',
+      2 => 'آيتان',
+      >= 3 && <= 10 => '${_arabicNumber(count)} آيات',
+      _ => '${_arabicNumber(count)} آية',
+    };
+
+const _cardGold = Color(0xFFE2B85A);
+const _cardGreenDeep = Color(0xFF123F33);
+const _cardGreen = Color(0xFF2E7D5B);
+const _cardOrange = Color(0xFFE0782E);
+
+/// What the round intro card shows.
+class _MiniRoundIntro {
+  const _MiniRoundIntro({
+    required this.index,
+    required this.total,
+    required this.results,
+    required this.surahName,
+    required this.round,
+  });
+
+  final int index;
+  final int total;
+  final List<MiniTestRoundResult> results;
+  final String surahName;
+  final MiniTestRound round;
+}
+
+/// The card that rises at the start of a round: where to recite from.
+class _MiniRoundIntroCard extends StatelessWidget {
+  const _MiniRoundIntroCard({super.key, required this.intro});
+
+  final _MiniRoundIntro intro;
+
+  @override
+  Widget build(BuildContext context) {
+    final round = intro.round;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: _GameCard(
+        key: const Key('mini-round-intro'),
+        gradient: const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [_cardGreen, _cardGreenDeep],
+        ),
+        borderColor: _cardGold,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  'الجولة ${_arabicNumber(intro.index + 1)} من ${_arabicNumber(intro.total)}',
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                _MiniRoundDots(
+                  total: intro.total,
+                  results: intro.results,
+                  size: 15,
+                  onDark: true,
+                ),
+              ],
+            ),
+            Text(
+              'سُورَةُ ${intro.surahName}',
+              style: const TextStyle(
+                fontFamily: 'AmiriQuran',
+                color: Colors.white,
+                fontSize: 26,
+                height: 1.75,
+              ),
+            ),
+            Text(
+              'من الآية ${_arabicNumber(round.firstAyah)} إلى ${_arabicNumber(round.lastAyah)} • ${_ayahCountLabel(round.ayahCount)}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.mic_rounded, color: _cardGold, size: 17),
+                SizedBox(width: 5),
+                Text(
+                  'اقرأ من حفظك حتى تسمع «حسبك»',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A rounded card with a soft shadow.
+class _GameCard extends StatelessWidget {
+  const _GameCard({
+    super.key,
+    required this.child,
+    this.color,
+    this.gradient,
+    this.borderColor,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+  });
+
+  final Widget child;
+  final Color? color;
+  final Gradient? gradient;
+  final Color? borderColor;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: gradient == null
+            ? color ?? Theme.of(context).colorScheme.surfaceContainerHigh
+            : null,
+        gradient: gradient,
+        borderRadius: BorderRadius.circular(22),
+        border: borderColor == null
+            ? null
+            : Border.all(color: borderColor!, width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: .14),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+/// A small card with an icon, a big value and a label.
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final Widget value;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return _GameCard(
+      color: Color.alphaBlend(color.withValues(alpha: .13), surface),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: color, size: 24),
+          const SizedBox(height: 4),
+          DefaultTextStyle.merge(
+            style: TextStyle(
+              color: color,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+            ),
+            textAlign: TextAlign.center,
+            child: value,
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: 11,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Counts up to [value] as the card appears.
+class _CountUp extends StatelessWidget {
+  const _CountUp(this.value, {this.prefix = '', this.suffix = ''});
+
+  final int value;
+  final String prefix;
+  final String suffix;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<int>(
+      tween: IntTween(begin: 0, end: value),
+      duration: const Duration(milliseconds: 900),
+      curve: Curves.easeOutCubic,
+      builder: (context, shown, _) => Text(
+        '$prefix${_arabicNumber(shown)}$suffix',
+        textDirection: TextDirection.ltr,
+      ),
+    );
+  }
+}
+
+/// Cards that rise into place one after another.
+class _StaggeredCards extends StatefulWidget {
+  const _StaggeredCards({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  State<_StaggeredCards> createState() => _StaggeredCardsState();
+}
+
+class _StaggeredCardsState extends State<_StaggeredCards>
+    with SingleTickerProviderStateMixin {
+  static const _each = 460;
+  static const _step = 150;
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: Duration(
+      milliseconds: _each + _step * math.max(0, widget.children.length - 1),
+    ),
+  )..forward();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = _controller.duration!.inMilliseconds;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var index = 0; index < widget.children.length; index++)
+          _rise(index, total),
+      ],
+    );
+  }
+
+  Widget _rise(int index, int total) {
+    final start = _step * index / total;
+    final end = math.min(1.0, start + _each / total);
+    final rise = CurvedAnimation(
+      parent: _controller,
+      curve: Interval(start, end, curve: Curves.easeOutBack),
+    );
+    final fade = CurvedAnimation(
+      parent: _controller,
+      curve: Interval(start, end, curve: Curves.easeOut),
+    );
+    return FadeTransition(
+      opacity: fade,
+      child: AnimatedBuilder(
+        animation: rise,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, 36 * (1 - rise.value)),
+          child: Transform.scale(scale: .9 + .1 * rise.value, child: child),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: widget.children[index],
+        ),
+      ),
+    );
+  }
+}
+
+/// A short burst of falling confetti in the app's colours.
+class _Confetti extends StatefulWidget {
+  const _Confetti();
+
+  @override
+  State<_Confetti> createState() => _ConfettiState();
+}
+
+class _ConfettiState extends State<_Confetti>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2200),
+  )..forward();
+  late final List<_ConfettiPiece> _pieces = () {
+    final random = math.Random(7);
+    const colors = [
+      _cardGold,
+      _cardGreen,
+      _cardOrange,
+      Color(0xFF8FD3B6),
+      Color(0xFFF4E6C1),
+    ];
+    return [
+      for (var index = 0; index < 46; index++)
+        _ConfettiPiece(
+          x: random.nextDouble(),
+          delay: random.nextDouble() * .35,
+          speed: .75 + random.nextDouble() * .6,
+          drift: (random.nextDouble() - .5) * .25,
+          size: 5 + random.nextDouble() * 6,
+          spin: (random.nextDouble() - .5) * 14,
+          color: colors[index % colors.length],
+        ),
+    ];
+  }();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: CustomPaint(
+        size: Size.infinite,
+        painter: _ConfettiPainter(_controller, _pieces),
+      ),
+    );
+  }
+}
+
+class _ConfettiPiece {
+  const _ConfettiPiece({
+    required this.x,
+    required this.delay,
+    required this.speed,
+    required this.drift,
+    required this.size,
+    required this.spin,
+    required this.color,
+  });
+
+  final double x;
+  final double delay;
+  final double speed;
+  final double drift;
+  final double size;
+  final double spin;
+  final Color color;
+}
+
+class _ConfettiPainter extends CustomPainter {
+  _ConfettiPainter(this.animation, this.pieces) : super(repaint: animation);
+
+  final Animation<double> animation;
+  final List<_ConfettiPiece> pieces;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final progress = animation.value;
+    if (progress <= 0 || progress >= 1) return;
+    for (final piece in pieces) {
+      final t = ((progress - piece.delay) / (1 - piece.delay)).clamp(0.0, 1.0);
+      if (t <= 0) continue;
+      final opacity = t > .7 ? (1 - t) / .3 : 1.0;
+      final dx =
+          (piece.x + piece.drift * math.sin(t * math.pi * 2)) * size.width;
+      final dy = (-0.05 + t * piece.speed) * size.height;
+      canvas
+        ..save()
+        ..translate(dx, dy)
+        ..rotate(piece.spin * t);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: piece.size,
+            height: piece.size * .55,
+          ),
+          const Radius.circular(1.5),
+        ),
+        Paint()..color = piece.color.withValues(alpha: opacity),
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ConfettiPainter oldDelegate) => false;
+}
+
+/// Shown when the phone cannot speak «حسبك».
+class _VoiceMissingNote extends StatelessWidget {
+  const _VoiceMissingNote({required this.onAddVoice});
+
+  final VoidCallback onAddVoice;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return _GameCard(
+      key: const Key('voice-missing'),
+      color: Color.alphaBlend(
+        _cardOrange.withValues(alpha: .12),
+        scheme.surface,
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.volume_off_rounded, color: _cardOrange, size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'لم يُنطق «حسبك»: لا يوجد في هاتفك صوت عربي للنطق. '
+                  'أضف الصوت العربي من «تحويل النص إلى كلام» ثم جرّب مجدداً.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              key: const Key('add-arabic-voice'),
+              onPressed: onAddVoice,
+              child: const Text('إضافة صوت عربي'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniRoundDialog extends StatelessWidget {
+  const _MiniRoundDialog({
+    required this.run,
+    required this.result,
+    required this.gained,
+    required this.spoken,
+    required this.nextLabel,
+    required this.onAddVoice,
+  });
+
+  final _MiniTestRun run;
+  final MiniTestRoundResult result;
+  final int gained;
+  final Future<bool>? spoken;
+  final String? nextLabel;
+  final VoidCallback onAddVoice;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final last = run.finished;
+    return Dialog(
+      key: const Key('mini-round-result'),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Stack(
+        children: [
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: SingleChildScrollView(
+              child: _StaggeredCards(
+                children: [
+                  _GameCard(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: [_cardGreen, _cardGreenDeep],
+                    ),
+                    borderColor: _cardGold,
+                    child: Column(
+                      children: [
+                        const Text(
+                          VoiceCue.hasbuk,
+                          style: TextStyle(
+                            fontFamily: 'AmiriQuran',
+                            color: Colors.white,
+                            fontSize: 46,
+                            height: 1.65,
+                          ),
+                        ),
+                        Text(
+                          result.flawless
+                              ? 'أحسنت، جولة بلا خطأ'
+                              : 'انتهت الجولة ${_arabicNumber(run.results.length)} من ${_arabicNumber(run.rounds.length)}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _StatCard(
+                            icon: Icons.bolt_rounded,
+                            value: _CountUp(gained, prefix: '+'),
+                            label: 'نقطة',
+                            color: scheme.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: result.flawless
+                              ? const _StatCard(
+                                  icon: Icons.verified_rounded,
+                                  value: Text('100٪'),
+                                  label: 'بلا خطأ',
+                                  color: _cardGreen,
+                                )
+                              : _StatCard(
+                                  icon: Icons.replay_rounded,
+                                  value: Text(
+                                    _arabicNumber(
+                                        result.mistakes + result.hints),
+                                  ),
+                                  label:
+                                      '${_arabicNumber(result.mistakes)} إعادة • ${_arabicNumber(result.hints)} تلميح',
+                                  color: _cardOrange,
+                                ),
+                        ),
+                        if (run.combo >= 2) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _StatCard(
+                              icon: Icons.local_fire_department_rounded,
+                              value: Text('×${_arabicNumber(run.combo)}'),
+                              label: 'سلسلة',
+                              color: _cardOrange,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  _GameCard(
+                    child: Column(
+                      children: [
+                        _MiniRoundDots(
+                          total: run.rounds.length,
+                          results: run.results,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'المجموع ${_arabicNumber(run.points)} نقطة',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        if (nextLabel != null)
+                          Text(
+                            'الجولة التالية: $nextLabel',
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (spoken != null)
+                    FutureBuilder<bool>(
+                      future: spoken,
+                      builder: (context, snapshot) => snapshot.data == false
+                          ? _VoiceMissingNote(onAddVoice: onAddVoice)
+                          : const SizedBox.shrink(),
+                    ),
+                  Row(
+                    children: [
+                      if (!last) ...[
+                        Expanded(
+                          child: OutlinedButton(
+                            key: const Key('mini-stop'),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: scheme.surface,
+                              minimumSize: const Size.fromHeight(48),
+                            ),
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('إنهاء'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        flex: 2,
+                        child: FilledButton.icon(
+                          key: Key(
+                              last ? 'mini-show-result' : 'mini-next-round'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                          ),
+                          onPressed: () => Navigator.pop(context, true),
+                          icon: Icon(
+                            last
+                                ? Icons.emoji_events_rounded
+                                : Icons.arrow_back_rounded,
+                          ),
+                          label: Text(last ? 'عرض النتيجة' : 'الجولة التالية'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (result.flawless) const Positioned.fill(child: _Confetti()),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniTestResultDialog extends StatelessWidget {
+  const _MiniTestResultDialog({
+    required this.run,
+    required this.before,
+    required this.after,
+  });
+
+  final _MiniTestRun run;
+  final MiniTestStats before;
+  final MiniTestStats after;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final stars = miniTestStars(run.results);
+    final accuracy = miniTestAccuracy(run.results);
+    final newBest = before.testsCompleted > 0 && run.points > before.bestScore;
+    final rank = after.rank;
+    final promoted = !identical(rank, before.rank);
+    final next = MiniTestRank.after(rank);
+    final flawless = run.results.where((result) => result.flawless).length;
+    Widget pair(Widget first, Widget second) => IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: first),
+              const SizedBox(width: 10),
+              Expanded(child: second),
+            ],
+          ),
+        );
+    return Dialog(
+      key: const Key('mini-test-result'),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Stack(
+        children: [
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: SingleChildScrollView(
+              child: _StaggeredCards(
+                children: [
+                  _GameCard(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: [_cardGreen, _cardGreenDeep],
+                    ),
+                    borderColor: _cardGold,
+                    child: Column(
+                      children: [
+                        Row(
+                          key: Key('mini-stars-$stars'),
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            for (var index = 0; index < 3; index++)
+                              TweenAnimationBuilder<double>(
+                                tween: Tween(begin: 0, end: 1),
+                                duration:
+                                    Duration(milliseconds: 600 + 280 * index),
+                                curve: Curves.elasticOut,
+                                builder: (context, value, child) =>
+                                    Transform.scale(scale: value, child: child),
+                                child: Icon(
+                                  Icons.star_rounded,
+                                  size: index == 1 ? 58 : 46,
+                                  color: index < stars
+                                      ? _cardGold
+                                      : Colors.white24,
+                                ),
+                              ),
+                          ],
+                        ),
+                        Text(
+                          switch (stars) {
+                            3 => 'ممتاز! حفظ متين',
+                            2 => 'جيد جداً',
+                            _ => 'واصل المراجعة، الحفظ يثبت بالتكرار',
+                          },
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        DefaultTextStyle.merge(
+                          style: const TextStyle(
+                            color: _cardGold,
+                            fontSize: 34,
+                            fontWeight: FontWeight.w900,
+                          ),
+                          child: _CountUp(run.points, suffix: ' نقطة'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  pair(
+                    _StatCard(
+                      icon: Icons.track_changes_rounded,
+                      value: Text('${_arabicNumber(accuracy)}٪'),
+                      label: 'دقة الحفظ',
+                      color: scheme.primary,
+                    ),
+                    _StatCard(
+                      icon: Icons.flag_rounded,
+                      value: Text(
+                        '${_arabicNumber(run.results.length)}/${_arabicNumber(run.rounds.length)}',
+                        textDirection: TextDirection.ltr,
+                      ),
+                      label: 'جولات',
+                      color: _cardGreen,
+                    ),
+                  ),
+                  pair(
+                    _StatCard(
+                      icon: Icons.local_fire_department_rounded,
+                      value: Text('×${_arabicNumber(run.bestCombo)}'),
+                      label: 'أطول سلسلة',
+                      color: _cardOrange,
+                    ),
+                    _StatCard(
+                      icon: Icons.star_rounded,
+                      value: Text(_arabicNumber(flawless)),
+                      label: 'جولات بلا خطأ',
+                      color: const Color(0xFFB08A3E),
+                    ),
+                  ),
+                  _GameCard(
+                    child: Column(
+                      children: [
+                        if (newBest || promoted)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                if (newBest)
+                                  const _MiniBadge(
+                                    icon: Icons.emoji_events_rounded,
+                                    label: 'رقم قياسي جديد',
+                                    color: Color(0xFFB08A3E),
+                                  ),
+                                if (promoted)
+                                  _MiniBadge(
+                                    icon: Icons.military_tech_rounded,
+                                    label: 'ترقية!',
+                                    color: scheme.primary,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.military_tech_rounded,
+                              color: Color(0xFFB08A3E),
+                              size: 30,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'لقبك: ${rank.title}',
+                                key: const Key('mini-rank'),
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${_arabicNumber(after.totalPoints)} نقطة',
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (next != null) ...[
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween(
+                                begin: ((before.totalPoints - rank.minPoints) /
+                                        (next.minPoints - rank.minPoints))
+                                    .clamp(0.0, 1.0),
+                                end: (after.totalPoints - rank.minPoints) /
+                                    (next.minPoints - rank.minPoints),
+                              ),
+                              duration: const Duration(milliseconds: 1100),
+                              curve: Curves.easeOutCubic,
+                              builder: (context, value, _) =>
+                                  LinearProgressIndicator(
+                                value: value,
+                                minHeight: 8,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_arabicNumber(next.minPoints - after.totalPoints)} نقطة إلى «${next.title}»',
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Text(
+                          'هذه نتيجة متابعة للحفظ وليست تقييماً للتجويد أو المخارج.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          key: const Key('mini-again'),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: scheme.surface,
+                            minimumSize: const Size.fromHeight(48),
+                          ),
+                          onPressed: () => Navigator.pop(context, true),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('اختبار جديد'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          key: const Key('mini-done'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(48),
+                          ),
+                          onPressed: () => Navigator.pop(context, false),
+                          child: const Text('تم'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (stars == 3 || promoted) const Positioned.fill(child: _Confetti()),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniBadge extends StatelessWidget {
+  const _MiniBadge({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: .5)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ],
       ),
     );
