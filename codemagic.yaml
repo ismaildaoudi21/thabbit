@@ -1,0 +1,92 @@
+# Codemagic CI for the iPhone build. Both workflows start manually from the
+# Codemagic dashboard (no triggers), so they only spend minutes when you ask.
+# See IOS_BUILD.md for the one-time setup.
+
+definitions:
+  environment: &environment
+    flutter: 3.44.8 # version this project is verified with; Xcode 27 needs 3.44.8+
+    # Pinned: Codemagic's `latest` alias moves to a new major Xcode only after
+    # an announcement, so it still built with the iOS 26 SDK. 27.2 resolves to
+    # the newest 27.2.x patch (iOS 27.2 SDK).
+    xcode: "27.2"
+  scripts:
+    - &fetch_model
+      name: Fetch the ONNX model from Git LFS
+      script: |
+        git lfs install
+        git lfs pull
+        MODEL=assets/models/warsh_ctc_mobile/model.int8.onnx
+        SIZE=$(stat -f%z "$MODEL")
+        if [ "$SIZE" -lt 100000000 ]; then
+          echo "$MODEL is only $SIZE bytes: the Git LFS object was not downloaded."
+          exit 1
+        fi
+    - &pub_get
+      name: Get Flutter packages
+      script: flutter pub get
+    - &ort_spm_workaround
+      # download.onnxruntime.ai serves an invalid certificate, which breaks
+      # Swift package resolution. See the script for details.
+      name: Skip the unused ONNX Runtime extensions download
+      script: python3 tools/ios/use_local_onnxruntime_spm.py
+
+workflows:
+  # No Apple account needed. Produces an unsigned .ipa that you can sideload
+  # from Windows with Sideloadly (it signs with your free Apple ID).
+  ios-unsigned:
+    name: iPhone - unsigned IPA (sideload test)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment: *environment
+    scripts:
+      - *fetch_model
+      - *pub_get
+      - *ort_spm_workaround
+      - name: Build iOS app without code signing
+        script: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA
+        script: |
+          rm -rf build/ios/unsigned
+          mkdir -p build/ios/unsigned/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/unsigned/Payload/
+          cd build/ios/unsigned
+          zip -qry ../thabbit-unsigned.ipa Payload
+    artifacts:
+      - build/ios/thabbit-unsigned.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+  # Needs a paid Apple Developer Program membership, an app record in App Store
+  # Connect, and an App Store Connect API key added to Codemagic.
+  ios-testflight:
+    name: iPhone - signed build to TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Thabbit ASC key # the name you give the API key in Codemagic
+    environment:
+      <<: *environment
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.iddigitals.quranWarshHifdh
+      vars:
+        # App Store Connect > your app > General > App Information > Apple ID
+        APP_STORE_APPLE_ID: "6819418423"
+    scripts:
+      - *fetch_model
+      - *pub_get
+      - *ort_spm_workaround
+      - name: Set up code signing on the Xcode project
+        script: xcode-project use-profiles
+      - name: Build signed IPA
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" || echo 0)
+          flutter build ipa --release \
+            --build-number=$((LATEST + 1)) \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

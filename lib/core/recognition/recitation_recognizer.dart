@@ -19,9 +19,10 @@ abstract interface class RecitationRecognizer {
 }
 
 class RecognitionUnavailable implements Exception {
-  const RecognitionUnavailable(this.message);
+  const RecognitionUnavailable(this.message, {this.code});
 
   final String message;
+  final String? code;
 
   @override
   String toString() => message;

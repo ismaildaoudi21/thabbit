@@ -1,0 +1,45 @@
+# Alternative to Codemagic: builds an unsigned iPhone .ipa on a GitHub-hosted
+# Mac. Run it from the repository's Actions tab ("Run workflow").
+name: iOS unsigned build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true # the 176 MB ONNX model lives in Git LFS
+
+      - name: Check the model was downloaded
+        run: |
+          SIZE=$(stat -f%z assets/models/warsh_ctc_mobile/model.int8.onnx)
+          test "$SIZE" -gt 100000000 || { echo "Model is an LFS pointer ($SIZE bytes)"; exit 1; }
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.44.8
+          channel: stable
+
+      - run: flutter pub get
+
+      # download.onnxruntime.ai serves an invalid certificate, which breaks
+      # Swift package resolution. See the script for details.
+      - name: Skip the unused ONNX Runtime extensions download
+        run: python3 tools/ios/use_local_onnxruntime_spm.py
+
+      - run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ios/unsigned/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/unsigned/Payload/
+          cd build/ios/unsigned && zip -qry ../thabbit-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thabbit-unsigned-ipa
+          path: build/ios/thabbit-unsigned.ipa

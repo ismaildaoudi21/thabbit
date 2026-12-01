@@ -13,6 +13,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var ctcEngine: LocalCtcEngine? = null
+    private var ayahAudioPlayer: AyahAudioPlayer? = null
     companion object {
         private const val DEVICE_FEEDBACK_CHANNEL = "thabbit/device_feedback"
         private const val EXTERNAL_LINKS_CHANNEL = "thabbit/external_links"
@@ -23,6 +25,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ctcEngine = LocalCtcEngine(applicationContext)
+        ayahAudioPlayer = AyahAudioPlayer(applicationContext)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "thabbit/ayah_audio")
+            .setMethodCallHandler { call, result -> ayahAudioPlayer?.handle(call, result) }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "thabbit/local_ctc")
+            .setMethodCallHandler { call, result -> ctcEngine?.handle(call, result) }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             DEVICE_FEEDBACK_CHANNEL,
@@ -44,6 +52,14 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        ctcEngine?.close()
+        ctcEngine = null
+        ayahAudioPlayer?.close()
+        ayahAudioPlayer = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun openExternalUrl(url: String): Boolean = try {

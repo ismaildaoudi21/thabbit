@@ -1,9 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Used only for explicit whole-surah downloads. Playback is local. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:label="ثَبِّتْ"
+        android:label="ثبت"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

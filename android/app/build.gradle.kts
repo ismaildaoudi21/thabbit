@@ -33,6 +33,7 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -40,7 +41,7 @@ android {
 
     packaging {
         jniLibs {
-            excludes += setOf("lib/armeabi-v7a/**", "lib/x86_64/**")
+            excludes += setOf("lib/x86/**", "lib/x86_64/**")
         }
     }
 
@@ -53,11 +54,11 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // This release is intentionally ARM64-only. Some native plugins ship
-        // every ABI even when Flutter is built for arm64; filtering here keeps
-        // unused x86_64 and armeabi-v7a ONNX runtimes out of the APK.
+        // Some Galaxy M13/F13 variants run a 32-bit Android userspace even on
+        // a 64-bit-capable SoC. Ship complete native libraries for both ARM
+        // ABIs; Play App Bundles deliver only the ABI required by each device.
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
     }
 
@@ -87,6 +88,7 @@ android {
     }
 }
 
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
@@ -95,4 +97,9 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
+    testImplementation("junit:junit:4.13.2")
 }

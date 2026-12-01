@@ -7,6 +7,134 @@ import 'package:quran_warsh_hifdh/core/recognition/recitation_progress_tracker.d
 import 'package:quran_warsh_hifdh/core/recognition/rolling_audio_buffer.dart';
 
 void main() {
+  test('explicit starting position rejects a different ayah on the same page',
+      () {
+    final tracker = RecitationProgressTracker(
+      const ['الحمد', 'لله', 'رب', 'العالمين', 'الرحمان', 'الرحيم'],
+      startWordIndex: 0,
+    );
+    expect(tracker.track('الرحمان الرحيم').acceptedWordIndices, isEmpty);
+    expect(tracker.track('الحمد').acceptedWordIndices, {0});
+    expect(tracker.track('الحمد لله رب').acceptedWordIndices, {0, 1, 2});
+  });
+
+  test('chosen ayah stays anchored through a reset', () {
+    final tracker = RecitationProgressTracker(
+      const ['الحمد', 'لله', 'رب', 'العالمين', 'الرحمان', 'الرحيم'],
+      startWordIndex: 4,
+    );
+    expect(tracker.track('الحمد لله').acceptedWordIndices, isEmpty);
+    expect(tracker.track('الرحمان').acceptedWordIndices, {4});
+    tracker.reset();
+    expect(tracker.activeWordIndex, 4);
+    expect(tracker.track('الرحمان الرحيم').acceptedWordIndices, {4, 5});
+  });
+
+  test('a new final word advances immediately with preceding local context',
+      () {
+    final tracker = RecitationProgressTracker(
+        const ['الحمد', 'لله', 'رب', 'العالمين'],
+        startWordIndex: 0);
+    tracker.track('الحمد لله');
+    expect(tracker.track('الحمد لله رب').acceptedWordIndices, {0, 1, 2});
+    expect(tracker.activeWordIndex, 3);
+  });
+
+  test('regular revision can recognize the ending past an unresolved word', () {
+    final tracker = RecitationProgressTracker(const [
+      'الحمد',
+      'لله',
+      'رب',
+      'العالمين',
+      'الرحمان',
+      'الرحيم',
+      'ملك',
+      'يوم',
+      'الدين'
+    ], startWordIndex: 0, errorConfirmations: 2);
+    tracker.track('الحمد لله بحر');
+    tracker.track('الحمد لله بحر');
+    final blocked = tracker.track('الحمد لله بحر');
+    expect(blocked.errorWordIndices, contains(2));
+    final ending = tracker.track('ملك يوم الدين', allowPageEndRelocation: true);
+    expect(ending.reachedPageEnd, isTrue);
+    expect(ending.acceptedWordIndices, {0, 1, 6, 7, 8});
+    expect(ending.errorWordIndices, contains(2));
+    expect(tracker.track('').reachedPageEnd, isFalse);
+    expect(
+        tracker.track('كلام آخر', allowPageEndRelocation: true).reachedPageEnd,
+        isFalse);
+  });
+
+  test('page ending relocation needs an exact unambiguous phrase', () {
+    final tracker = RecitationProgressTracker(const [
+      'بداية',
+      'غير',
+      'المغضوب',
+      'عليهم',
+      'ولا',
+      'الضالين',
+      'وسط',
+      'غير',
+      'المغضوب',
+      'عليهم',
+      'ولا',
+      'الضالين'
+    ], startWordIndex: 0);
+    for (final phrase in [
+      'الضالين',
+      'عليهم ولا الضالين',
+      'غير المغضوب عليهم ولا الضالين',
+      'وسط غير المغضوب عليهم ولا المؤمنين'
+    ]) {
+      expect(tracker.track(phrase, allowPageEndRelocation: true).reachedPageEnd,
+          isFalse);
+    }
+    final ending = tracker.track('وسط غير المغضوب عليهم ولا الضالين',
+        allowPageEndRelocation: true);
+    expect(ending.reachedPageEnd, isTrue);
+    expect(ending.acceptedWordIndices, {6, 7, 8, 9, 10, 11});
+  });
+
+  test('saved ending words do not turn a page until heard again', () {
+    final tracker = RecitationProgressTracker(
+        const ['الحمد', 'لله', 'رب', 'العالمين', 'الرحمان', 'الرحيم'],
+        initiallyAcceptedWordIndices: const [3, 4, 5], startWordIndex: 0);
+    expect(tracker.track('الحمد', allowPageEndRelocation: true).reachedPageEnd,
+        isFalse);
+    expect(
+        tracker
+            .track('العالمين الرحمان الرحيم', allowPageEndRelocation: true)
+            .reachedPageEnd,
+        isTrue);
+    tracker.reset();
+    expect(tracker.track('', allowPageEndRelocation: true).reachedPageEnd,
+        isFalse);
+  });
+
+  test('a selected final word is enough when the live cursor reaches it', () {
+    final tracker = RecitationProgressTracker(const ['ملك', 'يوم', 'الدين'],
+        startWordIndex: 2);
+    final ending = tracker.track('الدين', allowPageEndRelocation: true);
+    expect(ending.reachedPageEnd, isTrue);
+    expect(ending.acceptedWordIndices, {2});
+    expect(
+        RecitationProgressTracker(const [])
+            .track('الدين', allowPageEndRelocation: true)
+            .reachedPageEnd,
+        isFalse);
+  });
+
+  test('short inference snapshots contain newest samples after wraparound', () {
+    final buffer = RollingAudioBuffer(sampleRateHz: 4, windowSeconds: 2);
+    buffer.add(_frame(
+        [0, 8192, 16384, 24576, 0, -8192, -16384, -24576, 8192, 0],
+        sampleRate: 4));
+    expect(
+        buffer.snapshot(maximumSamples: 4), orderedEquals([-.5, -.75, .25, 0]));
+    expect(buffer.snapshot(), hasLength(8));
+  });
+
   test('CTC decoder collapses repeats but preserves blank-separated letters',
       () {
     final vocabulary = CtcVocabulary.fromJson(
@@ -180,6 +308,74 @@ void main() {
     final corrected = tracker.track('واحد اثنان ثلاثة');
     expect(corrected.errorWordIndices, isEmpty);
     expect(corrected.acceptedWordIndices, containsAll([0, 1, 2]));
+  });
+
+  test('page 82 hakim does not accept halim or turn the page', () {
+    for (final transcript in [
+      'والله عليم حليم',
+      'و الله عليم حليم',
+      'وَاللَّهُ عَلِيمٌ حَلِيمٌ',
+      'والله عليمحليم',
+    ]) {
+      final tracker = RecitationProgressTracker(
+        const ['والله', 'عليم', 'حكيم'],
+      );
+      final update = tracker.track(transcript, allowPageEndRelocation: true);
+      expect(update.acceptedWordIndices, isNot(contains(2)),
+          reason: transcript);
+      expect(update.reachedPageEnd, isFalse, reason: transcript);
+    }
+  });
+
+  test(
+      'a final halim substitution keeps five confirmations and clears on hakim',
+      () {
+    final tracker = RecitationProgressTracker(
+      const ['والله', 'عليم', 'حكيم'],
+      startWordIndex: 0,
+    );
+    expect(tracker.errorConfirmations, 5);
+    tracker.track('والله عليم');
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final update =
+          tracker.track('والله عليم حليم', allowPageEndRelocation: true);
+      expect(update.acceptedWordIndices, {0, 1});
+      expect(update.errorWordIndices, isEmpty);
+      expect(update.reachedPageEnd, isFalse);
+    }
+    final confirmed =
+        tracker.track('والله عليم حليم', allowPageEndRelocation: true);
+    expect(confirmed.acceptedWordIndices, {0, 1});
+    expect(confirmed.errorWordIndices, {2});
+    expect(confirmed.reachedPageEnd, isFalse);
+
+    final corrected = tracker.track('حكيم', allowPageEndRelocation: true);
+    expect(corrected.acceptedWordIndices, {0, 1, 2});
+    expect(corrected.errorWordIndices, isEmpty);
+    expect(corrected.reachedPageEnd, isTrue);
+  });
+
+  test('hakim and halim stay distinct in both directions and word forms', () {
+    for (final (expected, actual) in [
+      ('حكيم', 'حليم'),
+      ('حليم', 'حكيم'),
+      ('حكيما', 'حليما'),
+      ('حليما', 'حكيما'),
+      ('الحكيم', 'الحليم'),
+      ('الحليم', 'الحكيم'),
+    ]) {
+      final tracker = RecitationProgressTracker(
+        ['واحد', 'اثنان', expected],
+        startWordIndex: 0,
+      );
+      tracker.track('واحد اثنان');
+      final wrong = tracker.track('واحد اثنان $actual');
+      expect(wrong.acceptedWordIndices, {0, 1}, reason: '$expected / $actual');
+      expect(wrong.reachedPageEnd, isFalse);
+      final correct = tracker.track(expected);
+      expect(correct.acceptedWordIndices, {0, 1, 2});
+      expect(correct.reachedPageEnd, isTrue);
+    }
   });
 
   test('intermittent ASR mismatch never accumulates into a red error', () {

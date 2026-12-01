@@ -194,22 +194,19 @@ void main() {
     expect(restored.mistakes, isEmpty);
   });
 
-  test('page auto-advance requires a newly completed regular revision', () {
+  test('page auto-advance requires live ending evidence in regular revision',
+      () {
     expect(
-      shouldAdvanceCompletedRevisionPage(
-        previouslyAccepted: const {0, 1},
-        currentlyAccepted: const {0, 1, 2},
-        pageWordCount: 3,
+      shouldAdvanceRevisionPage(
+        reachedPageEnd: true,
         challengeActive: false,
         transitionPending: false,
       ),
       isTrue,
     );
     expect(
-      shouldAdvanceCompletedRevisionPage(
-        previouslyAccepted: const {0, 1, 2},
-        currentlyAccepted: const {0, 1, 2},
-        pageWordCount: 3,
+      shouldAdvanceRevisionPage(
+        reachedPageEnd: false,
         challengeActive: false,
         transitionPending: false,
       ),
@@ -217,15 +214,22 @@ void main() {
       reason: 'Opening an already completed page must not skip it.',
     );
     expect(
-      shouldAdvanceCompletedRevisionPage(
-        previouslyAccepted: const {0, 1},
-        currentlyAccepted: const {0, 1, 2},
-        pageWordCount: 3,
+      shouldAdvanceRevisionPage(
+        reachedPageEnd: true,
         challengeActive: true,
         transitionPending: false,
       ),
       isFalse,
       reason: 'Memorization challenges manage their own page boundaries.',
+    );
+    expect(
+      shouldAdvanceRevisionPage(
+        reachedPageEnd: true,
+        challengeActive: false,
+        transitionPending: true,
+      ),
+      isFalse,
+      reason: 'An in-flight page turn must not start another transition.',
     );
   });
 

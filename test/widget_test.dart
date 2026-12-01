@@ -9,6 +9,7 @@ import 'package:quran_warsh_hifdh/core/audio/audio_frame.dart';
 import 'package:quran_warsh_hifdh/core/progress/user_progress.dart';
 import 'package:quran_warsh_hifdh/core/quran/warsh_quran.dart';
 import 'package:quran_warsh_hifdh/core/quran/warsh_navigation.dart';
+import 'package:quran_warsh_hifdh/core/quran/ayah_resources.dart';
 import 'package:quran_warsh_hifdh/core/recognition/recitation_recognizer.dart';
 import 'package:quran_warsh_hifdh/core/recognition/recitation_progress_tracker.dart';
 import 'package:quran_warsh_hifdh/core/recognition/tajwid_context.dart';
@@ -48,6 +49,7 @@ class FakeAudioCapture implements AudioCapture {
   Future<void> stop() async => isRunning = false;
 
   void emit(AudioFrame frame) => _controller.add(frame);
+  void fail(Object error) => _controller.addError(error);
 
   @override
   Future<void> dispose() async {
@@ -67,20 +69,32 @@ Object _sampleTypeError() {
 }
 
 class FakeRecognizer implements RecitationRecognizer {
-  FakeRecognizer({this.transcript = 'الحمد لله'});
+  FakeRecognizer(
+      {this.transcript = 'الحمد لله', this.remainingInferenceFailures = 0});
 
   final String transcript;
   bool initialized = false;
+  int initializeAttempts = 0;
+  int remainingInferenceFailures;
 
   @override
-  Future<void> initialize() async => initialized = true;
+  Future<void> initialize() async {
+    initializeAttempts++;
+    initialized = true;
+  }
 
   @override
-  Future<RecognitionResult> transcribe(Float32List normalizedWaveform) async =>
-      RecognitionResult(
-        transcript: transcript,
-        inferenceTime: const Duration(milliseconds: 10),
-      );
+  Future<RecognitionResult> transcribe(Float32List normalizedWaveform) async {
+    if (remainingInferenceFailures > 0) {
+      remainingInferenceFailures--;
+      throw const RecognitionUnavailable('Memory allocation failed',
+          code: 'recognition-memory');
+    }
+    return RecognitionResult(
+      transcript: transcript,
+      inferenceTime: const Duration(milliseconds: 10),
+    );
+  }
 
   @override
   Future<void> dispose() async {}
@@ -90,6 +104,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
+    // Cache asset futures outside any individual widget test's fake-async zone.
+    await WarshQuranPack.loadAsset();
+    await WarshNavigationPack.loadAsset();
     final fontData = await rootBundle.load('assets/fonts/warsh.10.ttf');
     final fontLoader = FontLoader('KFGQPCWarsh')
       ..addFont(Future<ByteData>.value(fontData));
@@ -99,7 +116,7 @@ void main() {
   setUp(() {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
-      'onboarding.recitation_help.v1': true,
+      'onboarding.hide_walkthrough.v2': true,
     });
   });
 
@@ -109,6 +126,15 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 500)),
     );
     await tester.pump();
+    // Asset decoding runs in a real isolate. Give it time to finish when the
+    // full suite and Android build compete for CPU, before pumping animations.
+    final pages = find.byKey(const Key('quran-page-view'));
+    for (var attempt = 0; pages.evaluate().isEmpty && attempt < 20; attempt++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump();
+    }
+    expect(pages, findsOneWidget);
   }
 
   Future<void> emitInference(
@@ -384,7 +410,8 @@ void main() {
     expect(auditedBoundaries, greaterThan(1000));
   });
 
-  testWidgets('shows recitation guidance only on first use', (tester) async {
+  testWidgets('walkthrough can be hidden on launch and reopened in settings',
+      (tester) async {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
     await tester.pumpWidget(
@@ -396,19 +423,34 @@ void main() {
     await pumpQuranLoaded(tester);
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('first-use-recitation-help')), findsOneWidget);
-    expect(find.textContaining('إعادة الكلمة نفسها'), findsOneWidget);
-    expect(find.textContaining('إظهار كلمة واحدة'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('dismiss-first-use-help')));
+    expect(find.byKey(const Key('app-walkthrough')), findsOneWidget);
+    expect(find.textContaining('الرسم المغاربي'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('next-walkthrough')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('first-use-recitation-help')), findsNothing);
+    expect(find.text('التنقل والقراءة'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('never-show-walkthrough')));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('close-walkthrough')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-walkthrough')), findsNothing);
     expect(
       await SharedPreferencesAsync().getBool(
-        'onboarding.recitation_help.v1',
+        'onboarding.hide_walkthrough.v2',
       ),
       isTrue,
     );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-walkthrough')), findsNothing);
+    await tester.tap(find.byKey(const Key('reader-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('walkthrough-setting')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-walkthrough')), findsOneWidget);
   });
 
   testWidgets('loads the recitation session and toggles controls', (
@@ -538,6 +580,178 @@ void main() {
     expect(find.text('متابعة التسميع'), findsOneWidget);
   });
 
+  testWidgets(
+      'the page ending advances past skipped words and saves partial coverage',
+      (tester) async {
+    final quran = (await tester.runAsync(WarshQuranPack.loadAsset))!;
+    final words = quran.surahs
+        .expand((s) => s.ayahs)
+        .where((a) => canonicalWarshPageLabel(a.page) == '4')
+        .expand((a) => a.words)
+        .toList();
+    final ending = words.skip(words.length - 6).toList();
+    final initial = UserProgressSnapshot(const <RevisionSessionRecord>[],
+        revisedWordIds: words.take(7).map((w) => w.id).toSet());
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+      'progress.revision_sessions.v1': initial.encode(),
+    });
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: audio,
+        recognizer: FakeRecognizer(
+            transcript: ending.map((w) => w.recognitionNormalized).join(' '))));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('page-navigation-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('page-jump-field')), '4');
+    await tester.tap(find.byKey(const Key('page-jump-submit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('hide-verses-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('session-control')));
+    await tester.pump();
+    await emitInference(tester, audio, frameCount: 50);
+    await tester.pumpAndSettle();
+    expect(find.text('صفحة 5'), findsOneWidget);
+    expect(audio.isRunning, isTrue);
+    final stored = await UserProgressStore(SharedPreferencesAsync()).load();
+    expect(stored.revisedWordIds,
+        {...initial.revisedWordIds, ...ending.map((w) => w.id)});
+    final record = stored.sessions.single;
+    expect(record.pageNumber, 4);
+    expect(record.acceptedWords, 6);
+    expect(record.completed, isFalse);
+    expect(record.targetWords, words.length);
+    await emitInference(tester, audio, frameCount: 50);
+    await tester.pumpAndSettle();
+    expect(find.text('صفحة 5'), findsOneWidget,
+        reason: 'The previous page ending must not turn the new page.');
+  });
+
+  testWidgets('page 82 halim substitution stays on the page and alerts',
+      (tester) async {
+    final quran = (await tester.runAsync(WarshQuranPack.loadAsset))!;
+    final words = quran.surahs
+        .expand((s) => s.ayahs)
+        .where((a) => canonicalWarshPageLabel(a.page) == '82')
+        .expand((a) => a.words)
+        .toList();
+    final ending = words.skip(words.length - 3).toList();
+    expect(ending.map((word) => word.recognitionNormalized),
+        ['والله', 'عليم', 'حكيم']);
+    final initial = UserProgressSnapshot(const <RevisionSessionRecord>[],
+        revisedWordIds:
+            words.take(words.length - 3).map((word) => word.id).toSet());
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+      'progress.revision_sessions.v1': initial.encode(),
+    });
+    const feedback = MethodChannel('thabbit/device_feedback');
+    var vibrations = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(feedback,
+        (call) async {
+      expect(call.method, 'vibrateMistake');
+      vibrations++;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(feedback, null));
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(HifdhApp(
+      audioCapture: audio,
+      recognizer: FakeRecognizer(transcript: 'والله عليم حليم'),
+    ));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('page-navigation-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('page-jump-field')), '82');
+    await tester.tap(find.byKey(const Key('page-jump-submit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('session-control')));
+    await tester.pump();
+    await emitInference(tester, audio, frameCount: 50);
+    await tester.pumpAndSettle();
+    expect(find.text('صفحة 82'), findsOneWidget);
+    expect(vibrations, 0);
+    final errorWord = find.byKey(Key('error-word-${ending.last.id}'));
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await emitInference(tester, audio, frameCount: 10);
+      expect(errorWord, findsNothing);
+      expect(vibrations, 0);
+    }
+    await emitInference(tester, audio, frameCount: 10);
+    expect(find.text('صفحة 82'), findsOneWidget);
+    expect(errorWord, findsOneWidget);
+    expect(find.textContaining('خطأ محتمل'), findsOneWidget);
+    expect(vibrations, 1);
+    expect(audio.isRunning, isTrue);
+    final stored = await UserProgressStore(SharedPreferencesAsync()).load();
+    expect(stored.revisedWordIds, isNot(contains(ending.last.id)));
+    expect(stored.mistakes.map((mistake) => mistake.wordId),
+        contains(ending.last.id));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets(
+      'the last page ending pauses capture without completing skipped words',
+      (tester) async {
+    final quran = (await tester.runAsync(WarshQuranPack.loadAsset))!;
+    final words = quran.surahs
+        .expand((s) => s.ayahs)
+        .where((a) => canonicalWarshPageLabel(a.page) == '604')
+        .expand((a) => a.words)
+        .toList();
+    final ending = words.skip(words.length - 6).toList();
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: audio,
+        recognizer: FakeRecognizer(
+            transcript: ending.map((w) => w.recognitionNormalized).join(' '))));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('page-navigation-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('page-jump-field')), '604');
+    await tester.tap(find.byKey(const Key('page-jump-submit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('session-control')));
+    await tester.pump();
+    await emitInference(tester, audio, frameCount: 50);
+    await tester.pumpAndSettle();
+    expect(find.text('صفحة 604'), findsOneWidget);
+    expect(audio.isRunning, isFalse);
+    expect(find.text('وصلت إلى نهاية المصحف.'), findsOneWidget);
+    final stored = await UserProgressStore(SharedPreferencesAsync()).load();
+    expect(stored.revisedWordIds, ending.map((w) => w.id).toSet());
+    expect(stored.sessions.single.completed, isFalse);
+    expect(stored.sessions.single.acceptedWords, 6);
+  });
+
+  testWidgets('a fully recited page still advances and records completion',
+      (tester) async {
+    final quran = (await tester.runAsync(WarshQuranPack.loadAsset))!;
+    final words = quran.surahs.first.ayahs.expand((a) => a.words).toList();
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: audio,
+        recognizer: FakeRecognizer(
+            transcript: words.map((w) => w.recognitionNormalized).join(' '))));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('session-control')));
+    await tester.pump();
+    await emitInference(tester, audio, frameCount: 50);
+    await tester.pumpAndSettle();
+    expect(find.text('صفحة 2'), findsOneWidget);
+    expect(audio.isRunning, isTrue);
+    final stored = await UserProgressStore(SharedPreferencesAsync()).load();
+    expect(stored.revisedWordIds, words.map((w) => w.id).toSet());
+    expect(stored.sessions.single.completed, isTrue);
+    expect(stored.sessions.single.acceptedWords, words.length);
+  });
+
   testWidgets('one spoken word is highlighted after one second of audio', (
     tester,
   ) async {
@@ -561,6 +775,96 @@ void main() {
     expect(find.byKey(const Key('visible-word-1:1:1')), findsOneWidget);
     expect(find.byKey(const Key('hidden-word-1:1:2')), findsOneWidget);
     expect(find.textContaining('سمع النموذج: «الحمد»'), findsOneWidget);
+    final revealed = find.byKey(const Key('visible-word-1:1:1'));
+    final chip = tester.widget<AnimatedContainer>(revealed);
+    expect((chip.decoration! as BoxDecoration).color, Colors.transparent);
+    expect(chip.duration, Duration.zero);
+    final wordText = tester
+        .widgetList<Text>(
+            find.descendant(of: revealed, matching: find.byType(Text)))
+        .firstWhere((text) => text.data != '۞');
+    expect(wordText.style!.color, const Color(0xFF151515));
+  });
+
+  testWidgets(
+      'an interrupted microphone stream recovers without losing the session',
+      (tester) async {
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(
+        HifdhApp(audioCapture: audio, recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('session-control')));
+    await tester.pump();
+    audio.fail(const MicrophoneUnavailable('Interrupted'));
+    await tester.pump();
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+    await tester.pump();
+    expect(audio.startAttempts, 2);
+    expect(audio.isRunning, isTrue);
+    expect(find.text('إيقاف مؤقت'), findsOneWidget);
+    await emitInference(tester, audio, frameCount: 50);
+    expect(find.textContaining('سمع النموذج: «الحمد لله»'), findsOneWidget);
+  });
+
+  testWidgets('text search finds a Quran passage and opens its source page',
+      (tester) async {
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('reader-settings')));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('quran-search-setting'));
+    await tester.ensureVisible(search);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('quran-search-query')), 'قل اعوذ برب الناس');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('quran-search-114-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mushaf-page-604')), findsOneWidget);
+    final surahTitle = tester
+        .widget<Text>(find.descendant(
+            of: find.byKey(const Key('surah-selector')),
+            matching: find.byType(Text)))
+        .data!;
+    expect(normalizeArabic(surahTitle), normalizeArabic('سورة الناس'));
+  });
+
+  testWidgets(
+      'bulk reset clears selected pages while preserving other coverage',
+      (tester) async {
+    final quran = (await tester.runAsync(WarshQuranPack.loadAsset))!;
+    final thirdPageWord = quran.surahs[1].ayahs
+        .firstWhere((ayah) => canonicalWarshPageLabel(ayah.page) == '3')
+        .words
+        .first
+        .id;
+    final initial = UserProgressSnapshot(const <RevisionSessionRecord>[],
+        revisedWordIds: {'1:1:1', '2:1:1', thirdPageWord});
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.withData({
+      'onboarding.hide_walkthrough.v2': true,
+      'progress.revision_sessions.v1': initial.encode(),
+    });
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('reader-settings')));
+    await tester.pumpAndSettle();
+    final reset = find.byKey(const Key('bulk-reset-setting'));
+    await tester.ensureVisible(reset);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('bulk-reset-last-pages-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-bulk-reset')));
+    await tester.pumpAndSettle();
+    final stored = await UserProgressStore(SharedPreferencesAsync()).load();
+    expect(stored.revisedWordIds, {thirdPageWord});
   });
 
   testWidgets('opens local progress and starts an easy memorization challenge',
@@ -711,7 +1015,7 @@ void main() {
     );
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
-      'onboarding.recitation_help.v1': true,
+      'onboarding.hide_walkthrough.v2': true,
       'progress.revision_sessions.v1': initialProgress.encode(),
     });
     await tester.pumpWidget(
@@ -777,7 +1081,7 @@ void main() {
     );
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
-      'onboarding.recitation_help.v1': true,
+      'onboarding.hide_walkthrough.v2': true,
       'progress.revision_sessions.v1': initialProgress.encode(),
     });
     await tester.pumpWidget(
@@ -1107,6 +1411,7 @@ void main() {
       findsNothing,
     );
 
+    await tester.ensureVisible(find.byKey(const Key('dark-mode-toggle')));
     await tester.tap(find.byKey(const Key('dark-mode-toggle')));
     await tester.pumpAndSettle();
     expect(
@@ -1123,7 +1428,7 @@ void main() {
   testWidgets('restores the saved dark mode after app restart', (tester) async {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.withData({
-      'onboarding.recitation_help.v1': true,
+      'onboarding.hide_walkthrough.v2': true,
       'appearance.dark_mode.v1': true,
     });
 
@@ -1141,6 +1446,79 @@ void main() {
           .brightness,
       Brightness.dark,
     );
+  });
+
+  testWidgets('memory failure stops capture and reloads recognition on retry',
+      (tester) async {
+    final audio = FakeAudioCapture();
+    final recognizer = FakeRecognizer(remainingInferenceFailures: 1);
+    await tester
+        .pumpWidget(HifdhApp(audioCapture: audio, recognizer: recognizer));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.text('ابدأ التسميع'));
+    await tester.pump();
+    for (var index = 0; index < 50; index++) {
+      audio.emit(AudioFrame(
+          pcm16Bytes: Uint8List(640),
+          sampleRateHz: 16000,
+          channels: 1,
+          elapsed: Duration(milliseconds: index * 20)));
+    }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pump();
+    expect(find.textContaining('لا توجد ذاكرة كافية لتشغيل التسميع'),
+        findsWidgets);
+    expect(audio.isRunning, isFalse);
+    expect(recognizer.initializeAttempts, 1);
+    await tester.tap(find.text('ابدأ التسميع'));
+    await tester.pump();
+    expect(recognizer.initializeAttempts, 2);
+    expect(audio.isRunning, isTrue);
+  });
+
+  testWidgets('diagnostic report is opened and copied only on request',
+      (tester) async {
+    const report =
+        'Thabbit 0.1.8 (10)\nprocess64=false\nprevious_exit=native-crash';
+    final calls = <String>[];
+    String? copied;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('thabbit/local_ctc');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return report;
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await tester.pumpWidget(HifdhApp(
+        audioCapture: FakeAudioCapture(), recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    expect(calls, isEmpty);
+    await tester.tap(find.byKey(const Key('reader-settings')));
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    final setting = find.byKey(const Key('recognition-diagnostics-setting'));
+    await tester.ensureVisible(setting);
+    await tester.tap(setting);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('recognition-diagnostics-dialog')),
+        findsOneWidget);
+    expect(find.text(report), findsOneWidget);
+    expect(copied, isNull);
+    await tester.tap(find.byKey(const Key('copy-recognition-diagnostics')));
+    await tester.pumpAndSettle();
+    expect(copied, report);
+    expect(calls, ['getDiagnostics']);
   });
 
   testWidgets('privacy policy is available from reader settings', (
@@ -1164,6 +1542,183 @@ void main() {
     expect(find.byKey(const Key('privacy-policy-screen')), findsOneWidget);
     expect(find.text('سياسة الخصوصية'), findsOneWidget);
     expect(find.text('الميكروفون والصوت'), findsOneWidget);
+  });
+
+  testWidgets('word and ayah marker open the same panel with microphone paused',
+      (tester) async {
+    await tester.runAsync(AyahResources.load);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('thabbit/ayah_audio'),
+            (call) async => call.method == 'cacheSurah'
+                ? {'saved': false, 'bytes': 0}
+                : true);
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('thabbit/ayah_audio'), null));
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(
+        HifdhApp(audioCapture: audio, recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.text('ابدأ التسميع'));
+    await tester.pump();
+    expect(audio.isRunning, isTrue);
+    await tester.tap(find.byKey(const Key('open-ayah-1:1:2')));
+    await tester.pumpAndSettle();
+    expect(audio.isRunning, isFalse);
+    expect(find.byKey(const Key('selected-ayah-text')), findsOneWidget);
+    expect(find.byKey(const Key('muyassar-text')), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(audio.isRunning, isFalse);
+    await tester.tap(find.byKey(const Key('ayah-marker-1-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('selected-ayah-text')), findsOneWidget);
+  });
+
+  testWidgets('listening uses the original Mushaf and follows the active ayah',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(AyahResources.load);
+    const channel = MethodChannel('thabbit/ayah_audio');
+    var state = 'stopped';
+    var clip = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'cacheSurah':
+          return {'saved': true, 'complete': 7, 'total': 7, 'bytes': 1000};
+        case 'play':
+          state = 'playing';
+          clip = 0;
+          return true;
+        case 'stop':
+          state = 'stopped';
+          return true;
+        case 'status':
+          return {
+            'state': state,
+            'clip': clip,
+            'position': 500,
+            'duration': 2000
+          };
+        default:
+          return true;
+      }
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(
+        HifdhApp(audioCapture: audio, recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('session-control')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('open-ayah-1:1:2')));
+    await tester.pumpAndSettle();
+    expect(audio.isRunning, isFalse);
+    await tester.tap(find.text('الاستماع').first);
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+            of: find.byKey(const Key('listening-pane')),
+            matching: find.byType(Scrollable))
+        .first;
+    final whole = find.byKey(const Key('listen-whole-surah'));
+    await tester.scrollUntilVisible(whole, 180, scrollable: scrollable);
+    await tester.tap(whole);
+    await tester.pumpAndSettle();
+    final play = find.byKey(const Key('play-ayah-audio'));
+    await tester.scrollUntilVisible(play, 180, scrollable: scrollable);
+    await tester.tap(play);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('mushaf-listening-screen')), findsOneWidget);
+    expect(find.byKey(const Key('mushaf-page-1')), findsOneWidget);
+    final first = find.byKey(const Key('listening-word-1:1:1'));
+    expect(first, findsOneWidget);
+    final chip = tester.widget<AnimatedContainer>(first);
+    expect((chip.decoration! as BoxDecoration).color, const Color(0xFFF8E6AB));
+    expect(find.byKey(const Key('listening-word-1:2:1')), findsNothing);
+    clip = 1;
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(first, findsNothing);
+    expect(find.byKey(const Key('listening-word-1:2:1')), findsOneWidget);
+    final listeningPages = find.byKey(const Key('listening-mushaf-pages'));
+    await tester.drag(listeningPages, const Offset(-72, 0));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<Text>(find.byKey(const Key('listening-page-number')))
+            .data,
+        'صفحة 2');
+    await tester.drag(listeningPages, const Offset(72, 0));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<Text>(find.byKey(const Key('listening-page-number')))
+            .data,
+        'صفحة 1');
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byKey(const Key('listening-next-page')));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byKey(const Key('fixed-mushaf-lines-3')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const Key('mushaf-close')));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(state, 'stopped');
+    expect(audio.isRunning, isFalse);
+    expect(
+        tester
+            .widget<LinearProgressIndicator>(
+                find.byKey(const Key('page-progress')))
+            .value,
+        0);
+  });
+
+  testWidgets(
+      'hidden ayah requires confirmation before revealing text and pausing capture',
+      (tester) async {
+    await tester.runAsync(AyahResources.load);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('thabbit/ayah_audio'),
+            (call) async => call.method == 'cacheSurah'
+                ? {'saved': false, 'bytes': 0}
+                : true);
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('thabbit/ayah_audio'), null));
+    final audio = FakeAudioCapture();
+    await tester.pumpWidget(
+        HifdhApp(audioCapture: audio, recognizer: FakeRecognizer()));
+    await pumpQuranLoaded(tester);
+    await tester.tap(find.byKey(const Key('hide-verses-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ابدأ التسميع'));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('open-ayah-1:1:1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('confirm-ayah-help')), findsOneWidget);
+    expect(find.byKey(const Key('selected-ayah-text')), findsNothing);
+    await tester.tap(find.text('إلغاء'));
+    await tester.pumpAndSettle();
+    expect(audio.isRunning, isTrue);
+    await tester.tap(find.byKey(const Key('open-ayah-1:1:1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-ayah-help')));
+    await tester.pumpAndSettle();
+    expect(audio.isRunning, isFalse);
+    expect(find.byKey(const Key('selected-ayah-text')), findsOneWidget);
   });
 
   testWidgets('sources and credits are available from reader settings', (

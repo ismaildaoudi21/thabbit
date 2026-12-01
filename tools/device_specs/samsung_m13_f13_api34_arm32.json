@@ -1,0 +1,6 @@
+{
+  "supportedAbis": ["armeabi-v7a", "armeabi"],
+  "supportedLocales": ["fr", "ar"],
+  "screenDensity": 450,
+  "sdkVersion": 34
+}
