@@ -12,6 +12,7 @@ import 'core/audio/audio_capture.dart';
 import 'core/audio/audio_frame.dart';
 import 'core/audio/record_audio_capture.dart';
 import 'core/audio/voice_cue.dart';
+import 'core/interface_font.dart';
 import 'core/progress/daily_goals.dart';
 import 'core/progress/mini_test.dart';
 import 'core/progress/user_progress.dart';
@@ -43,9 +44,6 @@ const _creditsUrl = 'https://appthabbit.com/credits/';
 const _darkModePreferenceKey = 'appearance.dark_mode.v1';
 const _mistakeVibrationChannel = MethodChannel('thabbit/device_feedback');
 const _externalLinksChannel = MethodChannel('thabbit/external_links');
-
-/// The font of the app's own text; Quran text keeps its mushaf fonts.
-const _interfaceFont = 'Tajawal';
 
 void main() {
   registerAyahResourceLicenses();
@@ -123,7 +121,7 @@ class _HifdhAppState extends State<HifdhApp> {
           surface: cream,
         ),
         scaffoldBackgroundColor: cream,
-        fontFamily: _interfaceFont,
+        fontFamily: interfaceFont,
         useMaterial3: true,
       ),
       darkTheme: ThemeData(
@@ -133,7 +131,7 @@ class _HifdhAppState extends State<HifdhApp> {
           surface: const Color(0xFF151A18),
         ),
         scaffoldBackgroundColor: const Color(0xFF101412),
-        fontFamily: _interfaceFont,
+        fontFamily: interfaceFont,
         useMaterial3: true,
       ),
       themeMode: _themeMode,
@@ -3796,6 +3794,7 @@ class _RecitationScreenState extends State<RecitationScreen>
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 6),
                                     textStyle: const TextStyle(
+                                      fontFamily: interfaceFont,
                                       fontSize: 19,
                                       fontWeight: FontWeight.w800,
                                     ),
@@ -3906,6 +3905,7 @@ class _RecitationScreenState extends State<RecitationScreen>
                                         horizontal: 12,
                                       ),
                                       textStyle: const TextStyle(
+                                        fontFamily: interfaceFont,
                                         fontSize: 14,
                                         fontWeight: FontWeight.w800,
                                       ),
@@ -4187,6 +4187,7 @@ class _RecitationScreenState extends State<RecitationScreen>
                                         horizontal: 12,
                                       ),
                                       textStyle: const TextStyle(
+                                        fontFamily: interfaceFont,
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
                                       ),
@@ -4262,6 +4263,7 @@ class _RecitationScreenState extends State<RecitationScreen>
                                         horizontal: 12,
                                       ),
                                       textStyle: const TextStyle(
+                                        fontFamily: interfaceFont,
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
                                       ),

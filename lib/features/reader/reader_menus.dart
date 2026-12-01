@@ -383,6 +383,7 @@ class _QuickToggle extends StatelessWidget {
             ),
             shape: const StadiumBorder(),
             textStyle: const TextStyle(
+              fontFamily: interfaceFont,
               fontSize: 14,
               fontWeight: FontWeight.w700,
             ),
@@ -422,7 +423,8 @@ class _MistakeWalkCard extends StatelessWidget {
       side: BorderSide(color: scheme.outlineVariant),
       padding: const EdgeInsets.symmetric(horizontal: 10),
       shape: const StadiumBorder(),
-      textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+      textStyle: const TextStyle(
+          fontFamily: interfaceFont, fontSize: 14, fontWeight: FontWeight.w700),
     );
     return Column(
       mainAxisSize: MainAxisSize.min,

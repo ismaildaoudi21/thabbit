@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/audio/ayah_audio.dart';
+import '../../core/interface_font.dart';
 import '../../core/quran/ayah_resources.dart';
 import '../../core/quran/mushaf_script.dart';
 import '../../core/quran/warsh_quran.dart';
@@ -808,7 +809,9 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(20)),
                   textStyle: const TextStyle(
-                      fontSize: 17, fontWeight: FontWeight.w800)),
+                      fontFamily: interfaceFont,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800)),
               onPressed:
                   _saved && !busy && contextAllowed && _state != 'loading'
                       ? _play
@@ -885,7 +888,9 @@ class _AyahDetailsScreenState extends State<AyahDetailsScreen>
                           style: SegmentedButton.styleFrom(
                               minimumSize: const Size.fromHeight(46),
                               textStyle: const TextStyle(
-                                  fontSize: 15, fontWeight: FontWeight.w700)),
+                                  fontFamily: interfaceFont,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700)),
                           segments: const [
                             ButtonSegment(
                                 value: 0,
