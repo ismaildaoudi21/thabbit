@@ -373,7 +373,7 @@ GPU configuration have been checked. See `research/MODEL_TRAINING.md`.
 | `test/` | PCM, recognition, Warsh boundary, Quran integrity, persistence, and widget tests. |
 | `research/src/` | Offline aligner and model preparation/training/evaluation/export code. |
 | `research/config/` | Example and accepted model pipeline configurations. |
-| `marketing/` and `store-assets/` | Marketing artwork and Arabic App Store assets. |
+| `marketing/` and `store-assets/` | Marketing artwork, posts and store-listing images. Kept on the developer's PC only, not in the repository (see `.gitignore`). |
 | `tools/` | Asset and App Store screenshot generation helpers. |
 | `web/` | Flutter web runner; useful as UI preview, not as the supported ONNX runtime target. |
 | `docs/` | Website/legal/technical documents and generated documentation assets. |

@@ -58,3 +58,10 @@ flutter_01.png
 .idea/
 .vscode/
 .asset_tools/
+
+# Marketing, posting and store-listing material stays on this PC only; the
+# repository holds the app code, its build setup and the recognition model.
+/marketing/
+/store-assets/
+/tools/generate_app_store_screenshots.js
+/tools/generate_ipad_app_store_screenshots.js
